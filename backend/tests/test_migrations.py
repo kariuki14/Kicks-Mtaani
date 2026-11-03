@@ -8,7 +8,7 @@ from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 BASELINE_REVISION = "97dffbc771e7"
-HEAD_REVISION = "378eafb063ce"
+HEAD_REVISION = "511fe72e7a04"
 
 
 class MigrationTests(unittest.TestCase):

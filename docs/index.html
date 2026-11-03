@@ -94,7 +94,7 @@
           </svg>
         </button>
         <a
-          href="admin.html"
+          href="account.html"
           class="nav-icon-btn"
           aria-label="User Account"
           title="Account"
@@ -286,6 +286,7 @@
             <a href="#hero">Home</a>
             <a href="#products">Shop</a>
             <a href="#contact">Contact</a>
+            <a href="account.html">Account</a>
           </nav>
         </div>
 
@@ -477,11 +478,11 @@
 
     <script>
       const API_URL =
-        window.location.hostname === "localhost" ||
-        window.location.hostname === "127.0.0.1" ||
         window.location.protocol === "file:"
           ? "http://127.0.0.1:8001/api"
-          : "https://kicks-mtaani-api.onrender.com/api";
+          : window.location.protocol === "http:"
+            ? `http://${window.location.hostname}:8001/api`
+            : "https://kicks-mtaani-api.onrender.com/api";
 
       const BACKEND_BASE = API_URL.replace("/api", "");
       const WHATSAPP_NUMBER = "254704168486";

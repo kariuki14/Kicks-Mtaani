@@ -54,13 +54,13 @@ echo "Applying database migrations..."
 $PYTHON_EXEC -m alembic upgrade head
 
 echo "Launching FastAPI Backend on port 8001..."
-$UVICORN_EXEC app.main:app --host 127.0.0.1 --port 8001 --reload &
+$UVICORN_EXEC app.main:app --host 0.0.0.0 --port 8001 --reload &
 BACKEND_PID=$!
 
 # 6. Start Frontend
 echo "Launching Frontend Server on port 5500..."
 cd "$DOCS_DIR"
-$PYTHON_EXEC -m http.server 5500 --bind 127.0.0.1 &
+$PYTHON_EXEC -m http.server 5500 --bind 0.0.0.0 &
 FRONTEND_PID=$!
 
 # Trap signals to cleanly shutdown both servers on Ctrl+C
@@ -82,6 +82,15 @@ echo "Kicks Mtaani is live:"
 echo "   - Storefront:  http://127.0.0.1:5500"
 echo "   - Admin Panel: http://127.0.0.1:5500/admin.html"
 echo "   - API Docs:    http://127.0.0.1:8001/docs"
+
+LAN_IP="$(hostname -I 2>/dev/null | cut -d' ' -f1)"
+if [ -n "$LAN_IP" ]; then
+    echo ""
+    echo "Phone / LAN access (same Wi-Fi):"
+    echo "   - Storefront:  http://$LAN_IP:5500"
+    echo "   - Admin Panel: http://$LAN_IP:5500/admin.html"
+    echo "   - API Docs:    http://$LAN_IP:8001/docs"
+fi
 echo ""
 echo "Press Ctrl+C to stop all servers."
 
