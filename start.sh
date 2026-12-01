@@ -96,3 +96,6 @@ echo "Press Ctrl+C to stop all servers."
 
 # Keep script running
 wait $BACKEND_PID $FRONTEND_PID
+
+#Windows users
+.\start-dev.ps1
