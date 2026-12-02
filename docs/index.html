@@ -825,20 +825,40 @@
       }
 
       async function loadProducts() {
-        const grid = document.getElementById("product-grid");
-        grid.innerHTML = `<p style="color: #71717a">Loading products...</p>`;
-        try {
-          const res = await fetch(`${API_URL}/products?in_stock_only=true`);
-          if (!res.ok) {
-            throw new Error(`Server returned ${res.status}`);
-          }
-          allLoadedProducts = await res.json();
-          renderProducts();
-        } catch (error) {
-          console.error("Failed to load products:", error);
-          grid.innerHTML = `<p style="color: #71717a;">Could not load products. If the shop was idle, please wait a few seconds and refresh.</p>`;
-        }
-      }
+  const grid = document.getElementById("product-grid");
+
+  // 1. Show products from the last visit instantly (if any)
+  try {
+    const cached = localStorage.getItem("kicks_products_cache");
+    if (cached) {
+      allLoadedProducts = JSON.parse(cached);
+      renderProducts();
+    } else {
+      grid.innerHTML = `<p style="color: #71717a">Loading products... the shop may take a few seconds to wake up.</p>`;
+    }
+  } catch (e) {}
+
+  // 2. Fetch fresh data, retrying while the server wakes up
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    try {
+      const res = await fetch(`${API_URL}/products?in_stock_only=true`);
+      if (!res.ok) throw new Error(`Server returned ${res.status}`);
+      allLoadedProducts = await res.json();
+      try {
+        localStorage.setItem("kicks_products_cache", JSON.stringify(allLoadedProducts));
+      } catch (e) {}
+      renderProducts();
+      return;
+    } catch (error) {
+      console.error(`Attempt ${attempt} failed:`, error);
+      await new Promise((r) => setTimeout(r, 5000));
+    }
+  }
+
+  if (allLoadedProducts.length === 0) {
+    grid.innerHTML = `<p style="color: #71717a;">Could not load products. Please refresh in a moment.</p>`;
+  }
+}
 
       // Event handlers
       document.addEventListener("DOMContentLoaded", () => {
