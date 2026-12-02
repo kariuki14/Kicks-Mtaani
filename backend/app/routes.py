@@ -2,6 +2,7 @@ import os
 import shutil
 import uuid
 import time
+import requests
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request, status
 from sqlalchemy.orm import Session
@@ -283,17 +284,42 @@ def upload_image(
             detail=f"File content is not a valid image. Detected: {detected_type or 'unknown'}"
         )
     
-    file.file.seek(0)
-
-    # Sanitize and generate safe unique filename
+        # Sanitize and generate safe unique filename
     safe_filename = _sanitize_filename(file.filename)
-    target_path = os.path.join(UPLOAD_DIR, safe_filename)
 
-    # Save safely to disk
-    with open(target_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+    supabase_url = os.getenv("SUPABASE_URL", "").rstrip("/")
+    supabase_key = os.getenv("SUPABASE_SECRET_KEY", "")
+    bucket = os.getenv("SUPABASE_BUCKET", "product-images")
 
-    product.image_url = f"/uploads/{safe_filename}"
+    if supabase_url and supabase_key:
+        # Permanent storage: Supabase Storage (file_bytes was read and validated above)
+        headers = {
+            "apikey": supabase_key,
+            "Content-Type": file.content_type,
+            "x-upsert": "true",
+        }
+        if supabase_key.startswith("eyJ"):  # legacy JWT-style keys also need Bearer
+            headers["Authorization"] = f"Bearer {supabase_key}"
+        res = requests.post(
+            f"{supabase_url}/storage/v1/object/{bucket}/{safe_filename}",
+            headers=headers,
+            data=file_bytes,
+            timeout=30,
+        )
+        if not res.ok:
+            print(f"Supabase upload failed: {res.status_code} {res.text}", flush=True)
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Image storage upload failed",
+            )
+        product.image_url = f"{supabase_url}/storage/v1/object/public/{bucket}/{safe_filename}"
+    else:
+        # Local fallback: save to disk
+        target_path = os.path.join(UPLOAD_DIR, safe_filename)
+        with open(target_path, "wb") as buffer:
+            buffer.write(file_bytes)
+        product.image_url = f"/uploads/{safe_filename}"
+
     db.commit()
     db.refresh(product)
 

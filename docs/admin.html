@@ -536,8 +536,8 @@
           tbody.innerHTML = loadedProducts
             .map((p) => {
               const imgTag = p.image_url
-                ? `<img src="${backendBase}${p.image_url}" class="product-thumb" alt="${escapeHtml(p.name)}" />`
-                : `<span class="product-thumb" style="display:inline-flex; align-items:center; justify-content:center; font-size:10px; color:#666;">No Img</span>`;
+  ? `<img src="${p.image_url.startsWith('http') ? '' : backendBase}${p.image_url}" class="product-thumb" alt="${escapeHtml(p.name)}" />`
+  : `<span class="product-thumb" style="display:inline-flex; align-items:center; justify-content:center; font-size:10px; color:#666;">No Img</span>`;
 
               return `
                 <tr>

@@ -485,6 +485,7 @@
             : "https://kicks-mtaani-api.onrender.com/api";
 
       const BACKEND_BASE = API_URL.replace("/api", "");
+      const imgUrl = (u) => (u && u.startsWith("http") ? u : BACKEND_BASE + u);
       const WHATSAPP_NUMBER = "254704168486";
 
       let allLoadedProducts = [];
@@ -622,7 +623,7 @@
 
         container.innerHTML = cart
           .map((item) => {
-            const imgSrc = item.image_url ? BACKEND_BASE + item.image_url : "";
+            const imgSrc = item.image_url ? imgUrl(item.image_url) : "";
             return (
               '<div class="cart-item">' +
               '<div class="cart-item-img">' +
@@ -740,7 +741,7 @@
                 <div class="product-card-img-wrap">
                   ${
                     p.image_url
-                      ? `<img src="${BACKEND_BASE}${p.image_url}" alt="${escapeHtml(p.name)}" loading="lazy" />`
+                      ? `<img src="${imgUrl(p.image_url)}" alt="${escapeHtml(p.name)}" loading="lazy" />`
                       : `<div class="no-img-placeholder">No image</div>`
                   }
                 </div>
@@ -773,7 +774,7 @@
             <div class="modal-img-wrap">
               ${
                 product.image_url
-                  ? `<img src="${BACKEND_BASE}${product.image_url}" alt="${escapeHtml(product.name)}" />`
+                  ? `<img src="${imgUrl(product.image_url)}" alt="${escapeHtml(product.name)}" />`
                   : `<div class="no-img-placeholder">No image</div>`
               }
             </div>
@@ -835,7 +836,7 @@
           renderProducts();
         } catch (error) {
           console.error("Failed to load products:", error);
-          grid.innerHTML = `<p style="color: #71717a;">Could not load products. Ensure backend is running at <a href="http://127.0.0.1:8000" target="_blank" style="color:#18181b; text-decoration:underline;">http://127.0.0.1:8000</a></p>`;
+          grid.innerHTML = `<p style="color: #71717a;">Could not load products. If the shop was idle, please wait a few seconds and refresh.</p>`;
         }
       }
 
