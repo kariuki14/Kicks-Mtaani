@@ -3,6 +3,7 @@ import shutil
 import uuid
 import time
 import requests
+import threading
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request, status
 from sqlalchemy.orm import Session
@@ -40,22 +41,38 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 # ─── Rate limiting (simple in-memory per-IP) ─────────────────────
 _rate_limits: dict[str, list[float]] = {}
+_rate_lock = threading.Lock()
 RATE_LIMIT_WINDOW = 60       # seconds
 RATE_LIMIT_MAX = 60          # requests per window
 
 
-def _check_rate_limit(request: Request, max_requests: int = RATE_LIMIT_MAX) -> None:
+def _check_rate_limit(
+    request: Request,
+    max_requests: int = RATE_LIMIT_MAX,
+    scope: str = "default",
+) -> None:
     client_ip = request.client.host if request.client else "unknown"
+    key = f"{scope}:{client_ip}"
     now = time.time()
-    timestamps = _rate_limits.setdefault(client_ip, [])
-    # prune older timestamps
-    _rate_limits[client_ip] = [t for t in timestamps if now - t < RATE_LIMIT_WINDOW]
-    if len(_rate_limits[client_ip]) >= max_requests:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many requests. Please slow down and try again later."
-        )
-    _rate_limits[client_ip].append(now)
+    with _rate_lock:
+        recent = [t for t in _rate_limits.get(key, []) if now - t < RATE_LIMIT_WINDOW]
+        if len(recent) >= max_requests:
+            _rate_limits[key] = recent
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many requests. Please slow down and try again later.",
+            )
+        recent.append(now)
+        _rate_limits[key] = recent
+        # Occasionally drop entries whose requests have all expired
+        if len(_rate_limits) > 5000:
+            for k in [k for k, v in _rate_limits.items() if not v or now - v[-1] >= RATE_LIMIT_WINDOW]:
+                del _rate_limits[k]
+
+
+def rate_limited(request: Request) -> None:
+    """Dependency: runs BEFORE the admin key check, so wrong guesses are counted."""
+    _check_rate_limit(request, scope="admin")
 
 
 ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
@@ -82,7 +99,7 @@ def _sanitize_filename(filename: str | None) -> str:
 @router.post("/auth/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 def register_user(user_in: UserCreate, request: Request, db: Session = Depends(get_db)):
     """Register a new user account."""
-    _check_rate_limit(request, max_requests=10)
+    _check_rate_limit(request, max_requests=10, scope="register")
     existing_user = db.query(User).filter(User.email == user_in.email.lower()).first()
     if existing_user:
         raise HTTPException(
@@ -109,7 +126,7 @@ def register_user(user_in: UserCreate, request: Request, db: Session = Depends(g
 @router.post("/auth/login", response_model=Token)
 def login_user(login_data: UserLogin, request: Request, db: Session = Depends(get_db)):
     """Authenticate with email & password to receive a JWT access token."""
-    _check_rate_limit(request, max_requests=15)
+    _check_rate_limit(request, max_requests=15, scope="login")
     user = db.query(User).filter(User.email == login_data.email.lower()).first()
     if not user or not verify_password(login_data.password, user.hashed_password):
         raise HTTPException(
@@ -174,10 +191,10 @@ def create_product(
     product: ProductCreate,
     request: Request,
     db: Session = Depends(get_db),
+    _rl: None = Depends(rate_limited),
     auth: dict = Depends(verify_admin_access),
 ):
     """Add a new product (Admin only: requires Admin API Key or Admin JWT)."""
-    _check_rate_limit(request)
     new_product = Product(**product.model_dump())
     db.add(new_product)
     db.commit()
@@ -191,10 +208,10 @@ def update_product(
     updates: ProductUpdate,
     request: Request,
     db: Session = Depends(get_db),
+    _rl: None = Depends(rate_limited),
     auth: dict = Depends(verify_admin_access),
 ):
     """Update a product (Admin only: requires Admin API Key or Admin JWT)."""
-    _check_rate_limit(request)
     product = db.query(Product).filter(Product.id == product_id).first()
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
@@ -212,10 +229,10 @@ def delete_product(
     product_id: int,
     request: Request,
     db: Session = Depends(get_db),
+    _rl: None = Depends(rate_limited),
     auth: dict = Depends(verify_admin_access),
 ):
     """Delete a product (Admin only: requires Admin API Key or Admin JWT)."""
-    _check_rate_limit(request)
     product = db.query(Product).filter(Product.id == product_id).first()
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
@@ -232,10 +249,10 @@ def upload_image(
     request: Request,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
+    _rl: None = Depends(rate_limited),
     auth: dict = Depends(verify_admin_access),
 ):
     """Upload a product image safely (Admin only)."""
-    _check_rate_limit(request)
     product = db.query(Product).filter(Product.id == product_id).first()
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
