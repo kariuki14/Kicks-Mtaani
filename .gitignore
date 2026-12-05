@@ -17,7 +17,6 @@ __pycache__/
 .env.local
 .env.*
 !.env.example
-!.env.docker
 
 # Logs
 *.log

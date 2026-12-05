@@ -68,6 +68,7 @@ class Order(Base):
     payment_status = Column(String(24), default="unpaid", server_default="unpaid", nullable=False)
     payment_reference = Column(String(32), nullable=True)
     paid_at = Column(DateTime(timezone=True), nullable=True)
+    expires_at = Column(DateTime(timezone=True), nullable=True, index=True)
     total = Column(Numeric(10, 2), nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)

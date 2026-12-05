@@ -4,7 +4,7 @@ import uuid
 import time
 import requests
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request, status
 from sqlalchemy.orm import Session, selectinload
@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.database import get_db
 from app.models import Product, User, Review, Order, OrderItem
+from app.order_expiry import expire_unpaid_orders
 from app.schemas import (
     ProductCreate,
     ProductUpdate,
@@ -318,6 +319,7 @@ def _order_payload(order: Order) -> dict:
         "payment_status": order.payment_status,
         "payment_reference": order.payment_reference,
         "paid_at": order.paid_at,
+        "expires_at": order.expires_at,
         "total": order.total,
         "customer_name": order.customer_name,
         "phone": order.phone,
@@ -369,6 +371,7 @@ def create_order(
 ):
     """Create a pending order and atomically reserve its inventory."""
     _check_rate_limit(request, max_requests=10, scope="orders")
+    expire_unpaid_orders(db)
     quantities: dict[int, int] = {}
     for item in order_in.items:
         quantities[item.product_id] = quantities.get(item.product_id, 0) + item.quantity
@@ -383,6 +386,7 @@ def create_order(
         delivery_address=order_in.delivery_address.strip(),
         notes=order_in.notes.strip() if order_in.notes else None,
         status="pending",
+        expires_at=datetime.now(timezone.utc).replace(microsecond=0) + timedelta(minutes=45),
         total=0,
     )
     total = 0

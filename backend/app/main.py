@@ -2,6 +2,8 @@ import os
 import logging
 import time
 import uuid
+import asyncio
+from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -11,10 +13,37 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from app import routes
+from app.order_expiry import expire_unpaid_orders_batch
 
-app = FastAPI(title="Kicks Mtaani API")
 logger = logging.getLogger("kicks_mtaani.api")
 logger.setLevel(logging.INFO)
+
+
+async def _order_expiry_worker() -> None:
+    while True:
+        try:
+            expired = await asyncio.to_thread(expire_unpaid_orders_batch)
+            if expired:
+                logger.info("expired %s unpaid orders and released reserved stock", expired)
+        except Exception:
+            logger.exception("unpaid order expiry job failed")
+        await asyncio.sleep(60)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    worker = asyncio.create_task(_order_expiry_worker())
+    try:
+        yield
+    finally:
+        worker.cancel()
+        try:
+            await worker
+        except asyncio.CancelledError:
+            pass
+
+
+app = FastAPI(title="Kicks Mtaani API", lifespan=lifespan)
 
 
 # Request tracing and security headers middleware
