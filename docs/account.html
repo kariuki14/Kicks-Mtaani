@@ -720,6 +720,14 @@
         if (email) localStorage.setItem(EMAIL_KEY, email);
       }
 
+      function continueRequestedCheckout() {
+        if (new URLSearchParams(window.location.search).get("return") === "checkout") {
+          window.location.href = "index.html?checkout=1#products";
+          return true;
+        }
+        return false;
+      }
+
       function clearSession() {
         localStorage.removeItem(TOKEN_KEY);
         localStorage.removeItem(EMAIL_KEY);
@@ -792,6 +800,7 @@
             body: JSON.stringify({ email, password }),
           });
           storeSession(session.access_token, session.email);
+          if (continueRequestedCheckout()) return;
           await loadProfile();
           setMessage("Welcome back!", "success");
         } catch (error) {
@@ -835,6 +844,7 @@
             body: JSON.stringify({ email, password }),
           });
           storeSession(session.access_token, session.email);
+          if (continueRequestedCheckout()) return;
           await loadProfile();
           setMessage("Account created. Welcome to Kicks Mtaani!", "success");
         } catch (error) {

@@ -448,6 +448,16 @@
         id="cart-drawer-footer"
         style="display: none"
       >
+        <form class="checkout-details" id="checkout-details" onsubmit="return false">
+          <label for="checkout-name">Name</label>
+          <input id="checkout-name" name="customer_name" autocomplete="name" required minlength="2" maxlength="160" placeholder="Your name" />
+          <label for="checkout-phone">Phone</label>
+          <input id="checkout-phone" name="phone" type="tel" autocomplete="tel" required minlength="7" maxlength="32" placeholder="07xx xxx xxx" />
+          <label for="checkout-address">Delivery address or pickup location</label>
+          <input id="checkout-address" name="delivery_address" autocomplete="street-address" required minlength="3" maxlength="500" placeholder="Where should we deliver?" />
+          <label for="checkout-notes">Order notes (optional)</label>
+          <textarea id="checkout-notes" name="notes" maxlength="1000" placeholder="Anything else we should know?"></textarea>
+        </form>
         <div class="cart-total">
           <span>Total:</span>
           <span id="cart-total-amount">KSh 0</span>
@@ -456,7 +466,7 @@
           class="btn btn-primary cart-checkout-btn"
           onclick="checkoutViaWhatsApp()"
         >
-          Checkout via WhatsApp
+          Place Order
         </button>
         <button class="btn btn-secondary cart-clear-btn" onclick="clearCart()">
           Clear Cart
@@ -545,9 +555,10 @@
           return;
         }
         const existing = cart.find((item) => item.productId === product.id);
+        const available = Number(product.stock_quantity ?? MAX_QTY);
         if (existing) {
-          if (existing.quantity >= MAX_QTY) {
-            alert("Maximum quantity (" + MAX_QTY + ") reached for this item.");
+          if (existing.quantity >= Math.min(MAX_QTY, available)) {
+            alert("You have added all currently available units of this item.");
             return;
           }
           existing.quantity++;
@@ -557,6 +568,7 @@
             name: product.name,
             price: product.price,
             image_url: product.image_url,
+            stock_quantity: available,
             quantity: 1,
           });
         }
@@ -576,8 +588,10 @@
           removeFromCart(productId);
           return;
         }
-        if (newQty > MAX_QTY) {
-          alert("Maximum quantity is " + MAX_QTY + ".");
+        const product = allLoadedProducts.find((p) => p.id === productId);
+        const available = Number(product?.stock_quantity ?? MAX_QTY);
+        if (newQty > Math.min(MAX_QTY, available)) {
+          alert("Only " + available + " unit(s) are currently available.");
           return;
         }
         const item = cart.find((item) => item.productId === productId);
@@ -596,6 +610,7 @@
           saveCart();
           updateCartBadge();
           renderCartDrawer();
+          loadProducts();
         }
       }
 
@@ -680,31 +695,50 @@
         footer.style.display = "block";
       }
 
-      function checkoutViaWhatsApp() {
+      async function checkoutViaWhatsApp() {
         if (cart.length === 0) return;
-        const items = cart
-          .map(
-            (item) =>
-              "- " +
-              item.name +
-              " (KSh " +
-              Number(item.price).toLocaleString() +
-              ") x" +
-              item.quantity,
-          )
-          .join("\n");
-        const total = getCartTotal().toLocaleString();
-        const message = encodeURIComponent(
-          "Hi Kicks Mtaani, I'd like to order:\n" +
-            items +
-            "\n\nTotal: KSh " +
-            total +
-            "\nIs everything available?",
-        );
-        window.open(
-          "https://wa.me/" + WHATSAPP_NUMBER + "?text=" + message,
-          "_blank",
-        );
+        const token = localStorage.getItem("kicks_customer_token");
+        if (!token) {
+          alert("Sign in or create an account to place an order. Your cart will be saved.");
+          window.location.href = "account.html?return=checkout";
+          return;
+        }
+        const form = document.getElementById("checkout-details");
+        if (!form.reportValidity()) return;
+        const waWindow = window.open("about:blank", "_blank");
+        const button = document.querySelector(".cart-checkout-btn");
+        button.disabled = true;
+        button.textContent = "Placing order…";
+        try {
+          const response = await fetch(`${API_URL}/orders`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+            body: JSON.stringify({
+              customer_name: document.getElementById("checkout-name").value.trim(),
+              phone: document.getElementById("checkout-phone").value.trim(),
+              delivery_address: document.getElementById("checkout-address").value.trim(),
+              notes: document.getElementById("checkout-notes").value.trim() || null,
+              items: cart.map((item) => ({ product_id: item.productId, quantity: item.quantity })),
+            }),
+          });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.detail || "Order could not be placed.");
+          cart = [];
+          saveCart();
+          updateCartBadge();
+          renderCartDrawer();
+          const message = encodeURIComponent(`Hi Kicks Mtaani, I placed order ${result.order_number} for KSh ${Number(result.total).toLocaleString()}. Please confirm the next steps.`);
+          const url = `https://wa.me/${WHATSAPP_NUMBER}?text=${message}`;
+          if (waWindow) waWindow.location.href = url;
+          else window.location.href = url;
+          alert(`Order ${result.order_number} was created and the items are reserved. Continue in WhatsApp to coordinate fulfillment.`);
+        } catch (error) {
+          if (waWindow) waWindow.close();
+          alert(error.message);
+        } finally {
+          button.disabled = false;
+          button.textContent = "Place Order";
+        }
       }
 
       /* ─── END CART SYSTEM ─────────────────────────────────────────── */
@@ -952,6 +986,9 @@
 
         // Initial load
         initCart();
+        if (new URLSearchParams(window.location.search).get("checkout") === "1") {
+          openCartDrawer();
+        }
         loadProducts();
       });
     </script>

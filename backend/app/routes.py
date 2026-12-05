@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 
 from app.database import get_db
-from app.models import Product, User, Review
+from app.models import Product, User, Review, Order, OrderItem
 from app.schemas import (
     ProductCreate,
     ProductUpdate,
@@ -21,6 +21,7 @@ from app.schemas import (
     Token,
     ReviewCreate,
     ReviewResponse,
+    OrderCreate,
 )
 from app.auth import (
     get_password_hash,
@@ -244,7 +245,13 @@ def create_product(
     auth: dict = Depends(verify_admin_access),
 ):
     """Add a new product (Admin only: requires Admin API Key or Admin JWT)."""
-    new_product = Product(**product.model_dump())
+    values = product.model_dump()
+    quantity = values.pop("stock_quantity", None)
+    if quantity is None:
+        quantity = 1 if values.get("in_stock", True) else 0
+    values["stock_quantity"] = quantity
+    values["in_stock"] = quantity > 0
+    new_product = Product(**values)
     db.add(new_product)
     db.commit()
     db.refresh(new_product)
@@ -265,12 +272,142 @@ def update_product(
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
 
-    for field, value in updates.model_dump(exclude_unset=True).items():
+    update_values = updates.model_dump(exclude_unset=True)
+    requested_quantity = update_values.get("stock_quantity")
+    if requested_quantity is not None:
+        update_values["in_stock"] = update_values["stock_quantity"] > 0
+    elif "stock_quantity" in update_values:
+        update_values.pop("stock_quantity")
+    if requested_quantity is None and "in_stock" in update_values:
+        update_values["stock_quantity"] = max(product.stock_quantity, 1) if update_values["in_stock"] else 0
+    for field, value in update_values.items():
         setattr(product, field, value)
 
     db.commit()
     db.refresh(product)
     return product
+
+
+def _order_payload(order: Order) -> dict:
+    return {
+        "id": order.id,
+        "order_number": order.order_number,
+        "status": order.status,
+        "total": order.total,
+        "customer_name": order.customer_name,
+        "phone": order.phone,
+        "delivery_address": order.delivery_address,
+        "notes": order.notes,
+        "created_at": order.created_at,
+        "items": [
+            {
+                "product_id": item.product_id,
+                "product_name": item.product_name,
+                "size": item.size,
+                "unit_price": item.unit_price,
+                "quantity": item.quantity,
+            }
+            for item in order.items
+        ],
+    }
+
+
+@router.post("/orders", status_code=status.HTTP_201_CREATED)
+def create_order(
+    order_in: OrderCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Create a pending order and atomically reserve its inventory."""
+    quantities: dict[int, int] = {}
+    for item in order_in.items:
+        quantities[item.product_id] = quantities.get(item.product_id, 0) + item.quantity
+    if any(quantity > 20 for quantity in quantities.values()):
+        raise HTTPException(status_code=422, detail="Maximum quantity per product is 20")
+
+    order = Order(
+        order_number=f"KM-{uuid.uuid4().hex[:10].upper()}",
+        customer_id=current_user.id,
+        customer_name=order_in.customer_name.strip(),
+        phone=order_in.phone.strip(),
+        delivery_address=order_in.delivery_address.strip(),
+        notes=order_in.notes.strip() if order_in.notes else None,
+        status="pending",
+        total=0,
+    )
+    total = 0
+    try:
+        db.add(order)
+        db.flush()
+        for product_id, quantity in quantities.items():
+            # Conditional UPDATE prevents two concurrent checkouts from overselling.
+            updated = (
+                db.query(Product)
+                .filter(Product.id == product_id, Product.stock_quantity >= quantity)
+                .update(
+                    {
+                        Product.stock_quantity: Product.stock_quantity - quantity,
+                        Product.in_stock: Product.stock_quantity - quantity > 0,
+                    },
+                    synchronize_session=False,
+                )
+            )
+            if not updated:
+                exists = db.query(Product.id).filter(Product.id == product_id).first()
+                if not exists:
+                    raise HTTPException(status_code=404, detail=f"Product {product_id} not found")
+                raise HTTPException(status_code=409, detail=f"Insufficient stock for product {product_id}")
+            product = db.query(Product).filter(Product.id == product_id).first()
+            line_total = product.price * quantity
+            total += line_total
+            db.add(
+                OrderItem(
+                    order_id=order.id,
+                    product_id=product.id,
+                    product_name=product.name,
+                    size=product.size,
+                    unit_price=product.price,
+                    quantity=quantity,
+                )
+            )
+        order.total = total
+        db.commit()
+        db.refresh(order)
+    except Exception:
+        db.rollback()
+        raise
+    return _order_payload(order)
+
+
+@router.post("/orders/{order_id}/cancel")
+def cancel_order(
+    order_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Cancel an unconfirmed order and return its reserved units to inventory."""
+    order = db.query(Order).filter(Order.id == order_id, Order.customer_id == current_user.id).first()
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    changed = (
+        db.query(Order)
+        .filter(Order.id == order_id, Order.customer_id == current_user.id, Order.status == "pending")
+        .update({Order.status: "cancelled"}, synchronize_session=False)
+    )
+    if not changed:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Only pending orders can be cancelled")
+    for item in order.items:
+        if item.product_id is not None:
+            db.query(Product).filter(Product.id == item.product_id).update(
+                {
+                    Product.stock_quantity: Product.stock_quantity + item.quantity,
+                    Product.in_stock: True,
+                },
+                synchronize_session=False,
+            )
+    db.commit()
+    return {"order_number": order.order_number, "status": "cancelled"}
 
 
 @router.delete("/products/{product_id}")

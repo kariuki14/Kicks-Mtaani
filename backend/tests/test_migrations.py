@@ -9,7 +9,7 @@ from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 BASELINE_REVISION = "97dffbc771e7"
-HEAD_REVISION = "a42f8b12d60c"
+HEAD_REVISION = "c7b7d3e1f4a2"
 
 
 class MigrationTests(unittest.TestCase):
@@ -61,8 +61,8 @@ class MigrationTests(unittest.TestCase):
         self.assertIn("users", tables)
         self.assertIn("products", tables)
         self.assertIn("alembic_version", tables)
-        self.assertTrue({"size", "condition", "colorway", "subcategory"} <= columns)
-        self.assertIn("reviews", tables)
+        self.assertTrue({"size", "condition", "colorway", "subcategory", "stock_quantity"} <= columns)
+        self.assertTrue({"reviews", "orders", "order_items"} <= tables)
         self.assertEqual(version, (HEAD_REVISION,))
 
     def test_stamp_then_upgrade_preserves_existing_schema(self):
@@ -83,9 +83,11 @@ class MigrationTests(unittest.TestCase):
         with closing(self._connect()) as con:
             columns = {row[1] for row in con.execute("PRAGMA table_info(products)")}
             product_count = con.execute("SELECT COUNT(*) FROM products").fetchone()[0]
+            stock_quantity = con.execute("SELECT stock_quantity FROM products").fetchone()[0]
             version = con.execute("SELECT version_num FROM alembic_version").fetchone()
 
-        self.assertTrue({"size", "condition", "colorway", "subcategory"} <= columns)
+        self.assertTrue({"size", "condition", "colorway", "subcategory", "stock_quantity"} <= columns)
+        self.assertEqual(stock_quantity, 1)
         with closing(self._connect()) as con:
             tables = {
                 row[0]
@@ -93,7 +95,7 @@ class MigrationTests(unittest.TestCase):
                     "SELECT name FROM sqlite_master WHERE type = 'table'"
                 )
             }
-        self.assertIn("reviews", tables)
+        self.assertTrue({"reviews", "orders", "order_items"} <= tables)
         self.assertEqual(product_count, 1)
         self.assertEqual(version, (HEAD_REVISION,))
 

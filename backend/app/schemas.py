@@ -24,7 +24,11 @@ class ProductBase(BaseModel):
     image_url: Optional[str] = Field(
         None, max_length=500, description="Image URL or path"
     )
+    size: Optional[str] = Field(None, max_length=100)
+    condition: Optional[str] = Field(None, max_length=100)
+    colorway: Optional[str] = Field(None, max_length=200)
     in_stock: bool = Field(True, description="Whether product is in stock")
+    stock_quantity: Optional[int] = Field(None, ge=0, description="Available units")
 
 
 class ProductCreate(ProductBase):
@@ -38,7 +42,11 @@ class ProductUpdate(BaseModel):
     price: Optional[Decimal] = Field(None, gt=0, max_digits=10, decimal_places=2)
     description: Optional[str] = Field(None, max_length=2000)
     image_url: Optional[str] = Field(None, max_length=500)
+    size: Optional[str] = Field(None, max_length=100)
+    condition: Optional[str] = Field(None, max_length=100)
+    colorway: Optional[str] = Field(None, max_length=200)
     in_stock: Optional[bool] = None
+    stock_quantity: Optional[int] = Field(None, ge=0)
 
 
 class ProductResponse(ProductBase):
@@ -47,6 +55,7 @@ class ProductResponse(ProductBase):
     updated_at: Optional[datetime] = None
     average_rating: Optional[float] = None
     review_count: int = 0
+    stock_quantity: int = 0
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -64,6 +73,19 @@ class ReviewResponse(BaseModel):
     comment: Optional[str] = None
     created_at: Optional[datetime] = None
     model_config = ConfigDict(from_attributes=True)
+
+
+class OrderItemCreate(BaseModel):
+    product_id: int = Field(..., gt=0)
+    quantity: int = Field(..., ge=1, le=20)
+
+
+class OrderCreate(BaseModel):
+    customer_name: str = Field(..., min_length=2, max_length=160)
+    phone: str = Field(..., min_length=7, max_length=32)
+    delivery_address: str = Field(..., min_length=3, max_length=500)
+    notes: Optional[str] = Field(None, max_length=1000)
+    items: list[OrderItemCreate] = Field(..., min_length=1, max_length=30)
 
 
 # ─── USER & AUTH SCHEMAS ─────────────────────────────────────────

@@ -1002,10 +1002,18 @@ main {
 }
 
 .cart-drawer-footer {
+  max-height: 58vh;
+  overflow-y: auto;
   padding: 20px 24px;
   border-top: 1px solid var(--border-light);
   background: var(--bg-surface);
 }
+
+.checkout-details { display:grid; gap:7px; margin-bottom:16px; }
+.checkout-details label { color:var(--text-secondary); font-size:13px; font-weight:600; }
+.checkout-details input, .checkout-details textarea { width:100%; padding:10px 12px; border:1px solid var(--border-light); border-radius:6px; background:var(--bg-surface); color:var(--text-primary); font:inherit; }
+.checkout-details textarea { min-height:58px; resize:vertical; }
+.cart-checkout-btn:disabled { opacity:.65; cursor:wait; }
 
 .cart-total {
   display: flex;

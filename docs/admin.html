@@ -393,6 +393,10 @@
           />
         </div>
         <div class="form-group">
+          <label for="new-stock-quantity">Available quantity *</label>
+          <input type="number" id="new-stock-quantity" min="0" step="1" value="1" required />
+        </div>
+        <div class="form-group">
           <label for="new-image">Product Image (optional)</label>
           <input
             type="file"
@@ -575,14 +579,15 @@
                   <td style="color:#71717a;">${escapeHtml(p.condition) || "—"}</td>
                   <td style="color:#71717a;">${escapeHtml(p.colorway) || "—"}</td>
                   <td>
-                    <span class="badge ${p.in_stock ? "badge-green" : "badge-red"}">
-                      ${p.in_stock ? "In Stock" : "Out of Stock"}
+                    <span class="badge ${(p.stock_quantity ?? (p.in_stock ? 1 : 0)) > 0 ? "badge-green" : "badge-red"}">
+                      ${(p.stock_quantity ?? (p.in_stock ? 1 : 0))} available
                     </span>
                   </td>
                   <td class="actions">
                     <button class="btn btn-warning" onclick="toggleStock(${p.id})">
-                      ${p.in_stock ? "Mark Out" : "Mark In"}
+                      ${(p.stock_quantity ?? (p.in_stock ? 1 : 0)) > 0 ? "Mark Out" : "Mark In"}
                     </button>
+                    <button class="btn btn-secondary" onclick="setStockQuantity(${p.id})">Set Qty</button>
                     <button class="btn btn-secondary" onclick="triggerUpload(${p.id})">
                       Upload Image
                     </button>
@@ -605,6 +610,7 @@
         const subcategory = document.getElementById("new-subcategory").value.trim();
         const priceVal = document.getElementById("new-price").value;
         const price = parseFloat(priceVal);
+        const stockQuantity = Number(document.getElementById("new-stock-quantity").value);
         const description = document
           .getElementById("new-description")
           .value.trim();
@@ -613,8 +619,8 @@
         const colorway = document.getElementById("new-colorway").value.trim();
         const imageFile = document.getElementById("new-image").files[0];
 
-        if (!name || isNaN(price) || price <= 0) {
-          showToast("Valid name and positive price are required", "error");
+        if (!name || isNaN(price) || price <= 0 || !Number.isInteger(stockQuantity) || stockQuantity < 0) {
+          showToast("Enter a product name, positive price, and valid stock quantity", "error");
           return;
         }
 
@@ -636,7 +642,8 @@
               size: size || null,
               condition: condition || null,
               colorway: colorway || null,
-              in_stock: true,
+              in_stock: stockQuantity > 0,
+              stock_quantity: stockQuantity,
             }),
           });
 
@@ -695,7 +702,7 @@
               "Content-Type": "application/json",
               ...getAuthHeaders(),
             },
-            body: JSON.stringify({ in_stock: !product.in_stock }),
+            body: JSON.stringify({ stock_quantity: (product.stock_quantity ?? (product.in_stock ? 1 : 0)) > 0 ? 0 : 1 }),
           });
 
           if (res.status === 401 || res.status === 403) {
@@ -711,6 +718,31 @@
           }
         } catch (err) {
           showToast("Network error updating stock", "error");
+        }
+      }
+
+      async function setStockQuantity(id) {
+        const product = loadedProducts.find((p) => p.id === id);
+        if (!product) return;
+        const current = Number(product.stock_quantity ?? (product.in_stock ? 1 : 0));
+        const value = prompt(`Available quantity for ${product.name}:`, String(current));
+        if (value === null) return;
+        const quantity = Number(value);
+        if (!Number.isInteger(quantity) || quantity < 0) {
+          showToast("Enter a whole number of 0 or more", "error");
+          return;
+        }
+        try {
+          const res = await fetch(`${API_URL}/products/${id}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+            body: JSON.stringify({ stock_quantity: quantity }),
+          });
+          if (!res.ok) throw new Error("Could not update inventory quantity");
+          showToast(`Stock updated for ${product.name}`);
+          loadProducts();
+        } catch (err) {
+          showToast(err.message, "error");
         }
       }
 
