@@ -8,8 +8,8 @@ from datetime import datetime, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request, status
 from sqlalchemy.orm import Session, selectinload
-from sqlalchemy import func
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import func, text
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.database import get_db
 from app.models import Product, User, Review, Order, OrderItem
@@ -37,9 +37,28 @@ from app.auth import (
 router = APIRouter()
 
 @router.get("/health")
-def health_check():
-    """Service health check endpoint."""
-    return {"status": "healthy"}
+def health_check(db: Session = Depends(get_db)):
+    """Readiness check retained at the existing health URL."""
+    _database_readiness(db)
+    return {"status": "healthy", "database": "connected"}
+
+
+@router.get("/health/live")
+def health_liveness():
+    return {"status": "alive"}
+
+
+@router.get("/health/ready")
+def health_readiness(db: Session = Depends(get_db)):
+    return _database_readiness(db)
+
+
+def _database_readiness(db: Session) -> dict:
+    try:
+        db.execute(text("SELECT 1"))
+        return {"status": "ready", "database": "connected"}
+    except SQLAlchemyError:
+        raise HTTPException(status_code=503, detail="Database is unavailable")
 
 # ─── Upload Directory Configuration ──────────────────────────────
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
