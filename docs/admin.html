@@ -773,7 +773,7 @@
           });
           const result = await response.json();
           if (!response.ok) throw new Error(result.detail || "Order update failed");
-          showToast(result.message || `Order ${result.order_number}: ${result.status || result.payment_status}`);
+          showToast(result.message || `Order ${result.order_number}: ${result.payment_status || result.status}`);
           loadOrders();
           loadProducts();
           loadDashboard();
