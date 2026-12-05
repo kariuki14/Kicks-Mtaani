@@ -566,6 +566,8 @@ def confirm_manual_payment(
     _rl: None = Depends(rate_limited),
     auth: dict = Depends(verify_admin_access),
 ):
+    # Do not accept a late manual payment after the order's stock was released.
+    expire_unpaid_orders(db)
     order = db.query(Order).filter(Order.id == order_id).with_for_update().first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
