@@ -24,8 +24,10 @@ def upgrade() -> None:
     )
     op.create_index("ix_reviews_product_id", "reviews", ["product_id"])
     op.create_index("ix_reviews_user_id", "reviews", ["user_id"])
+    op.create_index("ix_reviews_id", "reviews", ["id"])
 
 def downgrade() -> None:
+    op.drop_index("ix_reviews_id", table_name="reviews")
     op.drop_index("ix_reviews_user_id", table_name="reviews")
     op.drop_index("ix_reviews_product_id", table_name="reviews")
     op.drop_table("reviews")

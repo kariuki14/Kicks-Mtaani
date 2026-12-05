@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -47,7 +48,7 @@ class MigrationTests(unittest.TestCase):
     def test_upgrade_head_creates_current_schema(self):
         self._run_alembic("upgrade", "head")
 
-        with self._connect() as con:
+        with closing(self._connect()) as con:
             tables = {
                 row[0]
                 for row in con.execute(
@@ -67,24 +68,25 @@ class MigrationTests(unittest.TestCase):
     def test_stamp_then_upgrade_preserves_existing_schema(self):
         self._run_alembic("upgrade", BASELINE_REVISION)
 
-        with self._connect() as con:
+        with closing(self._connect()) as con:
             # Simulate a pre-Alembic database: schema exists, no version table.
             con.execute("DROP TABLE alembic_version")
             con.execute(
                 "INSERT INTO products (name, category, price, in_stock) "
                 "VALUES ('Existing', 'Shoes', 100, 1)"
             )
+            con.commit()
 
         self._run_alembic("stamp", BASELINE_REVISION)
         self._run_alembic("upgrade", "head")
 
-        with self._connect() as con:
+        with closing(self._connect()) as con:
             columns = {row[1] for row in con.execute("PRAGMA table_info(products)")}
             product_count = con.execute("SELECT COUNT(*) FROM products").fetchone()[0]
             version = con.execute("SELECT version_num FROM alembic_version").fetchone()
 
         self.assertTrue({"size", "condition", "colorway", "subcategory"} <= columns)
-        with self._connect() as con:
+        with closing(self._connect()) as con:
             tables = {
                 row[0]
                 for row in con.execute(
@@ -100,7 +102,7 @@ class MigrationTests(unittest.TestCase):
         self._run_alembic("check")
         self._run_alembic("downgrade", "base")
 
-        with self._connect() as con:
+        with closing(self._connect()) as con:
             tables = {
                 row[0]
                 for row in con.execute(
