@@ -243,10 +243,12 @@
             Accessories
           </button>
         </div>
+        <div class="catalog-controls"><label for="subcategory-filter">Subcategory</label><select id="subcategory-filter"><option value="">All subcategories</option></select></div>
 
         <div class="product-grid" id="product-grid">
           <p style="color: #888">Loading products...</p>
         </div>
+        <nav class="catalog-pagination" aria-label="Product pages"><button id="page-prev" type="button">Previous</button><span id="page-status">Page 1</span><button id="page-next" type="button">Next</button></nav>
       </section>
     </main>
 
@@ -490,6 +492,9 @@
 
       let allLoadedProducts = [];
       let currentCategory = "all";
+      let currentSubcategory = "";
+      let currentPage = 1;
+      let totalPages = 1;
       let searchQuery = "";
       let currentModalProduct = null;
 
@@ -707,25 +712,7 @@
       function renderProducts() {
         const grid = document.getElementById("product-grid");
 
-        let filtered = allLoadedProducts.filter((p) => p.in_stock);
-
-        if (currentCategory !== "all") {
-          filtered = filtered.filter(
-            (p) =>
-              (p.category || "").toLowerCase() ===
-              currentCategory.toLowerCase(),
-          );
-        }
-
-        if (searchQuery.trim()) {
-          const q = searchQuery.toLowerCase();
-          filtered = filtered.filter(
-            (p) =>
-              (p.name || "").toLowerCase().includes(q) ||
-              (p.description || "").toLowerCase().includes(q) ||
-              (p.category || "").toLowerCase().includes(q),
-          );
-        }
+        let filtered = allLoadedProducts;
 
         if (filtered.length === 0) {
           grid.innerHTML = `<p style="color: #71717a;">No products found.</p>`;
@@ -746,14 +733,20 @@
                   }
                 </div>
                 <div class="product-card-body">
-                  <span class="product-category">${escapeHtml(p.category || "Basketball")}</span>
+                  <span class="product-category">${escapeHtml(p.category || "Basketball")}${p.subcategory ? ` · ${escapeHtml(p.subcategory)}` : ""}</span>
                   <h3 class="product-title">${escapeHtml(p.name)}</h3>
                   <div class="product-price">KSh ${formattedPrice}</div>
+                  <div class="product-rating">${p.average_rating ? `★ ${p.average_rating} (${p.review_count} reviews)` : "No reviews yet"}</div>
+                  ${p.in_stock ? "" : `<div class="product-rating">Out of stock</div>`}
                 </div>
               </div>
             `;
           })
           .join("");
+        const subs = window.availableSubcategories || [...new Set(allLoadedProducts.map(p => p.subcategory).filter(Boolean))].sort();
+        const select = document.getElementById("subcategory-filter");
+        select.innerHTML = `<option value="">All subcategories</option>` + subs.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
+        select.value = currentSubcategory;
       }
 
       function openProductModal(productId) {
@@ -798,15 +791,37 @@
                   Order via WhatsApp
                 </a>
               </div>
+              <section class="reviews-panel" id="reviews-panel">
+                <h3>Customer reviews</h3><div id="reviews-list">Loading reviews…</div>
+                <form id="review-form"><label for="review-rating">Your rating</label><select id="review-rating"><option value="5">★★★★★</option><option value="4">★★★★☆</option><option value="3">★★★☆☆</option><option value="2">★★☆☆☆</option><option value="1">★☆☆☆☆</option></select><textarea id="review-comment" maxlength="2000" placeholder="Share your experience"></textarea><button class="btn btn-secondary" type="submit">Submit review</button></form>
+              </section>
             </div>
           </div>
         `;
 
         currentModalProduct = product;
+        loadReviews(product.id);
 
         modal.classList.add("active");
         modal.setAttribute("aria-hidden", "false");
         document.body.style.overflow = "hidden";
+      }
+
+      async function loadReviews(productId) {
+        const list = document.getElementById("reviews-list");
+        try {
+          const response = await fetch(`${API_URL}/products/${productId}/reviews`);
+          const reviews = await response.json();
+          list.innerHTML = reviews.length ? reviews.map(r => `<article class="review-item"><strong>${"★".repeat(r.rating)}${"☆".repeat(5-r.rating)}</strong><p>${escapeHtml(r.comment || "")}</p></article>`).join("") : "No reviews yet. Be the first to review this pair.";
+        } catch { list.textContent = "Reviews could not be loaded."; }
+        document.getElementById("review-form").onsubmit = async event => {
+          event.preventDefault();
+          const token = localStorage.getItem("kicks_customer_token");
+          if (!token) { list.textContent = "Sign in from the Account page to leave a review."; return; }
+          const response = await fetch(`${API_URL}/products/${productId}/reviews`, {method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},body:JSON.stringify({rating:Number(document.getElementById("review-rating").value),comment:document.getElementById("review-comment").value.trim() || null})});
+          if (response.ok) { document.getElementById("review-comment").value=""; await loadReviews(productId); }
+          else { const error = await response.json(); list.textContent = error.detail || "Review could not be submitted."; }
+        };
       }
 
       function addToCartFromModal() {
@@ -841,9 +856,25 @@
   // 2. Fetch fresh data, retrying while the server wakes up
   for (let attempt = 1; attempt <= 5; attempt++) {
     try {
-      const res = await fetch(`${API_URL}/products?in_stock_only=true`);
+      const params = new URLSearchParams({page:String(currentPage),page_size:"12"});
+      if (currentCategory !== "all") params.set("category", currentCategory);
+      if (currentSubcategory) params.set("subcategory", currentSubcategory);
+      if (searchQuery.trim()) params.set("search", searchQuery.trim());
+      const res = await fetch(`${API_URL}/products?${params}`);
       if (!res.ok) throw new Error(`Server returned ${res.status}`);
-      allLoadedProducts = await res.json();
+      const result = await res.json();
+      // Keep the storefront usable while an older API deployment is still live.
+      const legacyList = Array.isArray(result);
+      allLoadedProducts = legacyList ? result : result.items;
+      window.availableSubcategories = legacyList
+        ? [...new Set(allLoadedProducts.map((p) => p.subcategory).filter(Boolean))].sort()
+        : (result.subcategories || []);
+      totalPages = legacyList ? 1 : Math.max(1, result.pages);
+      const displayedPage = legacyList ? 1 : result.page;
+      const displayedTotal = legacyList ? allLoadedProducts.length : result.total;
+      document.getElementById("page-status").textContent = `Page ${displayedPage} of ${totalPages} · ${displayedTotal} products`;
+      document.getElementById("page-prev").disabled = displayedPage <= 1;
+      document.getElementById("page-next").disabled = displayedPage >= totalPages;
       try {
         localStorage.setItem("kicks_products_cache", JSON.stringify(allLoadedProducts));
       } catch (e) {}
@@ -873,16 +904,23 @@
             categoryButtons.forEach((b) => b.classList.remove("active"));
             btn.classList.add("active");
             currentCategory = btn.dataset.category;
-            renderProducts();
+            currentPage = 1;
+            loadProducts();
           });
         });
 
         if (searchInput) {
+          let searchTimer;
           searchInput.addEventListener("input", (e) => {
             searchQuery = e.target.value;
-            renderProducts();
+            currentPage = 1;
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(loadProducts, 250);
           });
         }
+        document.getElementById("subcategory-filter").addEventListener("change", e => { currentSubcategory = e.target.value; currentPage = 1; loadProducts(); });
+        document.getElementById("page-prev").addEventListener("click", () => { if (currentPage > 1) { currentPage--; loadProducts(); } });
+        document.getElementById("page-next").addEventListener("click", () => { if (currentPage < totalPages) { currentPage++; loadProducts(); } });
 
         if (searchBtn && searchInput) {
           searchBtn.addEventListener("click", () => {

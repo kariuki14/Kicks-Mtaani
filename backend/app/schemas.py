@@ -14,6 +14,7 @@ class ProductBase(BaseModel):
         max_length=100,
         description="Product category (Shoes, Accessories, Other)",
     )
+    subcategory: Optional[str] = Field(None, max_length=100)
     price: Decimal = Field(
         ..., gt=0, max_digits=10, decimal_places=2, description="Price in KSh"
     )
@@ -33,6 +34,7 @@ class ProductCreate(ProductBase):
 class ProductUpdate(BaseModel):
     name: Optional[str] = Field(None, min_length=2, max_length=255)
     category: Optional[str] = Field(None, max_length=100)
+    subcategory: Optional[str] = Field(None, max_length=100)
     price: Optional[Decimal] = Field(None, gt=0, max_digits=10, decimal_places=2)
     description: Optional[str] = Field(None, max_length=2000)
     image_url: Optional[str] = Field(None, max_length=500)
@@ -43,7 +45,24 @@ class ProductResponse(ProductBase):
     id: int
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
+    average_rating: Optional[float] = None
+    review_count: int = 0
 
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ReviewCreate(BaseModel):
+    rating: int = Field(..., ge=1, le=5)
+    comment: Optional[str] = Field(None, max_length=2000)
+
+
+class ReviewResponse(BaseModel):
+    id: int
+    product_id: int
+    user_id: int
+    rating: int
+    comment: Optional[str] = None
+    created_at: Optional[datetime] = None
     model_config = ConfigDict(from_attributes=True)
 
 

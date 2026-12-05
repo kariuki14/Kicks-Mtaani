@@ -8,7 +8,7 @@ from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 BASELINE_REVISION = "97dffbc771e7"
-HEAD_REVISION = "511fe72e7a04"
+HEAD_REVISION = "a42f8b12d60c"
 
 
 class MigrationTests(unittest.TestCase):
@@ -60,7 +60,8 @@ class MigrationTests(unittest.TestCase):
         self.assertIn("users", tables)
         self.assertIn("products", tables)
         self.assertIn("alembic_version", tables)
-        self.assertTrue({"size", "condition", "colorway"} <= columns)
+        self.assertTrue({"size", "condition", "colorway", "subcategory"} <= columns)
+        self.assertIn("reviews", tables)
         self.assertEqual(version, (HEAD_REVISION,))
 
     def test_stamp_then_upgrade_preserves_existing_schema(self):
@@ -82,7 +83,15 @@ class MigrationTests(unittest.TestCase):
             product_count = con.execute("SELECT COUNT(*) FROM products").fetchone()[0]
             version = con.execute("SELECT version_num FROM alembic_version").fetchone()
 
-        self.assertTrue({"size", "condition", "colorway"} <= columns)
+        self.assertTrue({"size", "condition", "colorway", "subcategory"} <= columns)
+        with self._connect() as con:
+            tables = {
+                row[0]
+                for row in con.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+        self.assertIn("reviews", tables)
         self.assertEqual(product_count, 1)
         self.assertEqual(version, (HEAD_REVISION,))
 

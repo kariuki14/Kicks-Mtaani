@@ -39,6 +39,27 @@
         margin: 0 auto;
       }
 
+      @media (max-width: 640px) {
+        body { padding: 20px 12px; }
+        h1 { font-size: 23px; }
+        .auth-bar { align-items: stretch; padding: 14px; }
+        .auth-input-group { width: 100%; flex-wrap: wrap; }
+        .auth-input-group input { width: 100%; min-width: 0; }
+        .auth-input-group .btn { flex: 1; }
+        .form-section { padding: 16px; margin-bottom: 28px; }
+        .form-grid { grid-template-columns: minmax(0, 1fr) !important; }
+        .form-grid > .form-group { grid-column: 1 / -1 !important; }
+        #btn-add-product { width: 100%; margin-top: 14px; }
+        .table-container { overflow: visible; border: 0; box-shadow: none; background: transparent; }
+        table, tbody { display: block; width: 100%; }
+        thead { display: none; }
+        tbody tr { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; padding: 14px; border: 1px solid var(--border); background: white; }
+        tbody td { border: 0; padding: 4px; overflow-wrap: anywhere; }
+        tbody td:nth-child(2), tbody td:last-child { grid-column: 1 / -1; }
+        .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+        .actions .btn { flex: 1 1 100px; padding: 9px 8px; }
+      }
+
       header {
         display: flex;
         justify-content: space-between;
@@ -350,6 +371,10 @@
           />
         </div>
         <div class="form-group">
+          <label for="new-subcategory">Subcategory</label>
+          <input type="text" id="new-subcategory" placeholder="e.g. Basketball shoes" />
+        </div>
+        <div class="form-group">
           <label for="new-category">Category *</label>
           <select id="new-category">
             <option value="Shoes">Shoes</option>
@@ -522,9 +547,10 @@
       async function loadProducts() {
         const tbody = document.getElementById("products-table");
         try {
-          const res = await fetch(`${API_URL}/products`);
+          const res = await fetch(`${API_URL}/products?page_size=100`);
           if (!res.ok) throw new Error(`Server returned ${res.status}`);
-          loadedProducts = await res.json();
+          const payload = await res.json();
+          loadedProducts = Array.isArray(payload) ? payload : payload.items;
 
           if (loadedProducts.length === 0) {
             tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; color:#888;">No products in catalog yet.</td></tr>`;
@@ -576,6 +602,7 @@
       async function addProduct() {
         const name = document.getElementById("new-name").value.trim();
         const category = document.getElementById("new-category").value;
+        const subcategory = document.getElementById("new-subcategory").value.trim();
         const priceVal = document.getElementById("new-price").value;
         const price = parseFloat(priceVal);
         const description = document
@@ -603,6 +630,7 @@
             body: JSON.stringify({
               name,
               category,
+              subcategory: subcategory || null,
               price,
               description,
               size: size || null,

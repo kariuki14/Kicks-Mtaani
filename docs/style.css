@@ -497,6 +497,18 @@ main {
   align-items: center;
 }
 
+.catalog-controls, .catalog-pagination { display:flex; align-items:center; justify-content:center; gap:12px; margin:18px 0; color:#71717a; }
+.catalog-controls select, .catalog-pagination button { border:1px solid #d4d4d8; background:#fff; padding:10px 14px; border-radius:6px; color:#18181b; }
+.catalog-pagination button:disabled { opacity:.45; cursor:not-allowed; }
+.product-rating { margin-top:8px; color:#71717a; font-size:13px; }
+.reviews-panel { margin-top:24px; padding-top:18px; border-top:1px solid #e4e4e7; }
+.reviews-panel h3 { margin-bottom:12px; }
+.review-item { padding:10px 0; border-bottom:1px solid #eee; }
+#review-form { display:grid; gap:8px; margin-top:14px; }
+#review-form select, #review-form textarea { padding:10px; border:1px solid #d4d4d8; font:inherit; }
+#review-form textarea { min-height:75px; }
+@media(max-width:600px) { .catalog-controls { justify-content:flex-start; flex-wrap:wrap; } .catalog-pagination { gap:8px; font-size:13px; } .catalog-pagination button { padding:9px; } }
+
 .category-btn {
   background-color: var(--bg-surface);
   color: var(--text-primary);

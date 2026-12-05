@@ -7,9 +7,10 @@ import threading
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request, status
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 
 from app.database import get_db
-from app.models import Product, User
+from app.models import Product, User, Review
 from app.schemas import (
     ProductCreate,
     ProductUpdate,
@@ -18,6 +19,8 @@ from app.schemas import (
     UserLogin,
     UserResponse,
     Token,
+    ReviewCreate,
+    ReviewResponse,
 )
 from app.auth import (
     get_password_hash,
@@ -158,12 +161,16 @@ def get_current_user_profile(current_user: User = Depends(get_current_user)):
 
 
 # ─── PRODUCTS (PUBLIC) ───────────────────────────────────────────
-@router.get("/products", response_model=List[ProductResponse])
+@router.get("/products")
 def get_products(
     in_stock_only: bool = False,
     category: Optional[str] = None,
+    subcategory: Optional[str] = None,
+    search: Optional[str] = None,
     skip: int = 0,
-    limit: int = 100,
+    limit: int = 12,
+    page: Optional[int] = None,
+    page_size: Optional[int] = None,
     db: Session = Depends(get_db)
 ):
     """Fetch list of products with optional category filter."""
@@ -172,8 +179,25 @@ def get_products(
         query = query.filter(Product.in_stock == True)
     if category:
         query = query.filter(Product.category == category)
-    products = query.order_by(Product.id.asc()).offset(skip).limit(min(limit, 100)).all()
-    return products
+    subcategory_query = query
+    subcategories = [row[0] for row in subcategory_query.with_entities(Product.subcategory).filter(Product.subcategory.isnot(None)).distinct().order_by(Product.subcategory).all()]
+    if subcategory:
+        query = query.filter(Product.subcategory == subcategory)
+    if search:
+        term = f"%{search.strip()}%"
+        query = query.filter(Product.name.ilike(term) | Product.description.ilike(term) | Product.category.ilike(term) | Product.subcategory.ilike(term))
+    total = query.count()
+    per_page = max(1, min(page_size or limit, 100))
+    current_page = max(1, page or (skip // per_page + 1))
+    products = query.order_by(Product.id.desc()).offset((current_page - 1) * per_page if page is not None else skip).limit(per_page).all()
+    items = []
+    for product in products:
+        data = ProductResponse.model_validate(product).model_dump()
+        stats = db.query(func.avg(Review.rating), func.count(Review.id)).filter(Review.product_id == product.id).first()
+        data["average_rating"] = round(float(stats[0]), 1) if stats[0] is not None else None
+        data["review_count"] = stats[1]
+        items.append(data)
+    return {"items": items, "total": total, "page": current_page, "page_size": per_page, "pages": (total + per_page - 1) // per_page, "subcategories": subcategories}
 
 
 @router.get("/products/{product_id}", response_model=ProductResponse)
@@ -182,7 +206,32 @@ def get_product(product_id: int, db: Session = Depends(get_db)):
     product = db.query(Product).filter(Product.id == product_id).first()
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
-    return product
+    data = ProductResponse.model_validate(product).model_dump()
+    stats = db.query(func.avg(Review.rating), func.count(Review.id)).filter(Review.product_id == product.id).first()
+    data["average_rating"] = round(float(stats[0]), 1) if stats[0] is not None else None
+    data["review_count"] = stats[1]
+    return data
+
+
+@router.get("/products/{product_id}/reviews", response_model=List[ReviewResponse])
+def get_product_reviews(product_id: int, db: Session = Depends(get_db)):
+    if not db.query(Product.id).filter(Product.id == product_id).first():
+        raise HTTPException(status_code=404, detail="Product not found")
+    return db.query(Review).filter(Review.product_id == product_id).order_by(Review.created_at.desc()).all()
+
+
+@router.post("/products/{product_id}/reviews", response_model=ReviewResponse, status_code=status.HTTP_201_CREATED)
+def create_product_review(product_id: int, review: ReviewCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    if not db.query(Product.id).filter(Product.id == product_id).first():
+        raise HTTPException(status_code=404, detail="Product not found")
+    existing = db.query(Review).filter(Review.product_id == product_id, Review.user_id == current_user.id).first()
+    if existing:
+        raise HTTPException(status_code=409, detail="You have already reviewed this product")
+    entry = Review(product_id=product_id, user_id=current_user.id, **review.model_dump())
+    db.add(entry)
+    db.commit()
+    db.refresh(entry)
+    return entry
 
 
 # ─── PRODUCTS (PROTECTED - ADMIN ONLY) ───────────────────────────
