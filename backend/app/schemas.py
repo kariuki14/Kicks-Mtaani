@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field, EmailStr, ConfigDict
-from typing import Optional
+from typing import Literal, Optional
 from decimal import Decimal
 from datetime import datetime
 
@@ -89,6 +89,11 @@ class OrderCreate(BaseModel):
 
 
 class PaymentConfirmation(BaseModel):
+    reference: str = Field(..., min_length=6, max_length=32, pattern=r"^[A-Za-z0-9]+$")
+
+
+class LatePaymentResolution(BaseModel):
+    action: Literal["re_reserve", "refund"]
     reference: str = Field(..., min_length=6, max_length=32, pattern=r"^[A-Za-z0-9]+$")
 
 

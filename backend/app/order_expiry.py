@@ -56,6 +56,7 @@ def expire_unpaid_orders(db: Session, batch_size: int = 100) -> int:
             )
         expired_count += 1
     db.flush()
+    db.commit()
     return expired_count
 
 
@@ -64,7 +65,6 @@ def expire_unpaid_orders_batch() -> int:
     db = SessionLocal()
     try:
         count = expire_unpaid_orders(db)
-        db.commit()
         return count
     finally:
         db.close()

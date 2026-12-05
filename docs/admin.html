@@ -687,12 +687,20 @@
             const items = order.items.map((item) => `${escapeHtml(item.product_name)}${item.size ? ` (${escapeHtml(item.size)})` : ""} × ${item.quantity}`).join("<br>");
             const payment = order.payment_status === "paid"
               ? `<span class="badge badge-green">Paid</span><br><small>${escapeHtml(order.payment_reference || "")}</small>`
-              : '<span class="badge badge-red">Awaiting check</span>';
+              : order.payment_status === "refund_pending"
+                ? `<span class="badge badge-red">Refund due</span><br><small>${escapeHtml(order.payment_reference || "")}</small>`
+                : order.payment_status === "refunded"
+                  ? `<span class="badge">Refunded</span><br><small>${escapeHtml(order.payment_reference || "")}</small>`
+                  : '<span class="badge badge-red">Awaiting check</span>';
             let actions = "—";
             if (order.status === "pending" && order.payment_status === "unpaid") {
               actions = `<button class="btn btn-primary" onclick="confirmManualPayment(${order.id})">Confirm M-Pesa</button> <button class="btn btn-danger" onclick="cancelAdminOrder(${order.id})">Cancel</button>`;
             } else if (order.status === "confirmed" && order.payment_status === "paid") {
               actions = `<button class="btn btn-primary" onclick="fulfillOrder(${order.id})">Mark fulfilled</button>`;
+            } else if (order.status === "cancelled" && order.payment_status === "unpaid") {
+              actions = `<button class="btn btn-primary" onclick="resolveLatePayment(${order.id})">Resolve late payment</button>`;
+            } else if (order.status === "cancelled" && order.payment_status === "refund_pending") {
+              actions = `<button class="btn btn-primary" onclick="markOrderRefunded(${order.id})">Mark refunded</button>`;
             }
             return `<tr><td><strong>${escapeHtml(order.order_number)}</strong><br><small>${escapeHtml(date)}</small></td><td>${escapeHtml(order.customer_name)}<br>${escapeHtml(order.phone)}<br><small>${escapeHtml(order.customer_email)}</small><br><strong>Delivery:</strong> ${escapeHtml(order.delivery_address)}${order.notes ? `<br><strong>Notes:</strong> ${escapeHtml(order.notes)}` : ""}</td><td>${items}</td><td>KSh ${Number(order.total).toLocaleString()}</td><td>${payment}</td><td>${escapeHtml(order.status)}</td><td class="actions">${actions}</td></tr>`;
           }).join("");
@@ -765,7 +773,7 @@
           });
           const result = await response.json();
           if (!response.ok) throw new Error(result.detail || "Order update failed");
-          showToast(`Order ${result.order_number}: ${result.status || result.payment_status}`);
+          showToast(result.message || `Order ${result.order_number}: ${result.status || result.payment_status}`);
           loadOrders();
           loadProducts();
           loadDashboard();
@@ -778,6 +786,27 @@
         const reference = prompt("Verify the M-Pesa transaction, then enter its confirmation code:");
         if (reference === null) return;
         runOrderAction(orderId, "confirm-payment", { reference: reference.trim() });
+      }
+
+      function resolveLatePayment(orderId) {
+        const action = prompt("Type RE-RESERVE to keep the order if all items are still in stock, or REFUND to record a refund due:");
+        if (action === null) return;
+        const normalized = action.trim().toLowerCase();
+        if (!["re-reserve", "re_reserve", "refund"].includes(normalized)) {
+          showToast("Choose RE-RESERVE or REFUND", "error");
+          return;
+        }
+        const reference = prompt("Enter the customer's M-Pesa confirmation code:");
+        if (reference === null) return;
+        runOrderAction(orderId, "resolve-late-payment", {
+          action: normalized === "refund" ? "refund" : "re_reserve",
+          reference: reference.trim(),
+        });
+      }
+
+      function markOrderRefunded(orderId) {
+        if (!confirm("Confirm that you have sent the refund to the customer?")) return;
+        runOrderAction(orderId, "mark-refunded");
       }
 
       function fulfillOrder(orderId) {

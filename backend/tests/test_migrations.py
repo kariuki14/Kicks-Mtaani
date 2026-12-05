@@ -9,7 +9,7 @@ from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 BASELINE_REVISION = "97dffbc771e7"
-HEAD_REVISION = "d4e01a7d19c3"
+HEAD_REVISION = "b1c4e8a6d201"
 
 
 class MigrationTests(unittest.TestCase):
@@ -64,7 +64,7 @@ class MigrationTests(unittest.TestCase):
         self.assertIn("alembic_version", tables)
         self.assertTrue({"size", "condition", "colorway", "subcategory", "stock_quantity"} <= columns)
         self.assertTrue({"reviews", "orders", "order_items"} <= tables)
-        self.assertTrue({"payment_status", "payment_reference", "paid_at"} <= order_columns)
+        self.assertTrue({"payment_status", "payment_reference", "paid_at", "expires_at"} <= order_columns)
         self.assertEqual(version, (HEAD_REVISION,))
 
     def test_stamp_then_upgrade_preserves_existing_schema(self):

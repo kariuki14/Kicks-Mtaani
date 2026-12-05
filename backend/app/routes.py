@@ -26,6 +26,7 @@ from app.schemas import (
     ReviewResponse,
     OrderCreate,
     PaymentConfirmation,
+    LatePaymentResolution,
 )
 from app.auth import (
     get_password_hash,
@@ -36,6 +37,7 @@ from app.auth import (
 )
 
 router = APIRouter()
+MAX_OPEN_UNPAID_ORDERS = 3
 
 @router.get("/health")
 def health_check(db: Session = Depends(get_db)):
@@ -372,6 +374,26 @@ def create_order(
     """Create a pending order and atomically reserve its inventory."""
     _check_rate_limit(request, max_requests=10, scope="orders")
     expire_unpaid_orders(db)
+    # Serialize per-customer checkouts so simultaneous requests cannot bypass the cap.
+    db.query(User.id).filter(User.id == current_user.id).with_for_update().first()
+    open_orders = (
+        db.query(func.count(Order.id))
+        .filter(
+            Order.customer_id == current_user.id,
+            Order.status == "pending",
+            Order.payment_status == "unpaid",
+        )
+        .scalar()
+        or 0
+    )
+    if open_orders >= MAX_OPEN_UNPAID_ORDERS:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"You already have {MAX_OPEN_UNPAID_ORDERS} unpaid orders. "
+                "Pay for one or cancel an order before placing another."
+            ),
+        )
     quantities: dict[int, int] = {}
     for item in order_in.items:
         quantities[item.product_id] = quantities.get(item.product_id, 0) + item.quantity
@@ -572,7 +594,14 @@ def confirm_manual_payment(
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
     if order.status != "pending" or order.payment_status != "unpaid":
-        raise HTTPException(status_code=409, detail="Only unpaid pending orders can be confirmed")
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This order is no longer awaiting payment. If the customer paid after it "
+                "expired or was cancelled, use Resolve late payment to re-reserve available "
+                "stock or record a refund."
+            ),
+        )
     order.payment_reference = confirmation.reference.strip().upper()
     order.payment_status = "paid"
     order.status = "confirmed"
@@ -582,6 +611,107 @@ def confirm_manual_payment(
     except IntegrityError:
         db.rollback()
         raise HTTPException(status_code=409, detail="That M-Pesa reference is already recorded")
+    return {"order_number": order.order_number, "payment_status": order.payment_status, "status": order.status}
+
+
+@router.post("/admin/orders/{order_id}/resolve-late-payment")
+def resolve_late_payment(
+    order_id: int,
+    resolution: LatePaymentResolution,
+    request: Request,
+    db: Session = Depends(get_db),
+    _rl: None = Depends(rate_limited),
+    auth: dict = Depends(verify_admin_access),
+):
+    """Record a late M-Pesa payment and either re-reserve or refund it."""
+    expire_unpaid_orders(db)
+    order = (
+        db.query(Order)
+        .options(selectinload(Order.items))
+        .filter(Order.id == order_id)
+        .with_for_update()
+        .first()
+    )
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if order.status != "cancelled" or order.payment_status != "unpaid":
+        raise HTTPException(
+            status_code=409,
+            detail="Late payment resolution is available only for cancelled unpaid orders.",
+        )
+
+    reference = resolution.reference.strip().upper()
+    if resolution.action == "refund":
+        order.payment_status = "refund_pending"
+        order.payment_reference = reference
+        order.paid_at = datetime.now(timezone.utc)
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="That M-Pesa reference is already recorded")
+        return {
+            "order_number": order.order_number,
+            "payment_status": order.payment_status,
+            "status": order.status,
+            "message": "Refund recorded as due. Refund the customer manually, then mark it refunded.",
+        }
+
+    quantities: dict[int, int] = {}
+    for item in order.items:
+        if item.product_id is None:
+            raise HTTPException(
+                status_code=409,
+                detail="An item in this order is no longer available. Record a refund instead.",
+            )
+        quantities[item.product_id] = quantities.get(item.product_id, 0) + item.quantity
+
+    for product_id, quantity in quantities.items():
+        reserved = (
+            db.query(Product)
+            .filter(Product.id == product_id, Product.stock_quantity >= quantity)
+            .update(
+                {
+                    Product.stock_quantity: Product.stock_quantity - quantity,
+                    Product.in_stock: Product.stock_quantity - quantity > 0,
+                },
+                synchronize_session=False,
+            )
+        )
+        if not reserved:
+            db.rollback()
+            raise HTTPException(
+                status_code=409,
+                detail="There is not enough stock to re-reserve this order. Record a refund instead.",
+            )
+
+    order.payment_status = "paid"
+    order.payment_reference = reference
+    order.paid_at = datetime.now(timezone.utc)
+    order.status = "confirmed"
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="That M-Pesa reference is already recorded")
+    return {"order_number": order.order_number, "payment_status": order.payment_status, "status": order.status}
+
+
+@router.post("/admin/orders/{order_id}/mark-refunded")
+def mark_late_payment_refunded(
+    order_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    _rl: None = Depends(rate_limited),
+    auth: dict = Depends(verify_admin_access),
+):
+    order = db.query(Order).filter(Order.id == order_id).with_for_update().first()
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if order.status != "cancelled" or order.payment_status != "refund_pending":
+        raise HTTPException(status_code=409, detail="Only a recorded refund due can be marked refunded")
+    order.payment_status = "refunded"
+    db.commit()
     return {"order_number": order.order_number, "payment_status": order.payment_status, "status": order.status}
 
 

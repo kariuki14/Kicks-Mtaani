@@ -458,6 +458,7 @@
           <label for="checkout-notes">Order notes (optional)</label>
           <textarea id="checkout-notes" name="notes" maxlength="1000" placeholder="Anything else we should know?"></textarea>
         </form>
+        <p style="margin:10px 0;color:#71717a;font-size:12px;line-height:1.5">Unpaid orders hold stock for 45 minutes. Pay and send your M-Pesa confirmation code on WhatsApp before the deadline; after that the order is cancelled and items return to stock.</p>
         <div class="cart-total">
           <span>Total:</span>
           <span id="cart-total-amount">KSh 0</span>
@@ -736,11 +737,12 @@
               paymentDetails = `${paymentInstruction}${details.account_name ? ` Account name: ${details.account_name}.` : ""}`;
             }
           } catch {}
-          const message = encodeURIComponent(`Hi Kicks Mtaani, I placed order ${result.order_number}.\nName: ${document.getElementById("checkout-name").value.trim()}\nPhone: ${document.getElementById("checkout-phone").value.trim()}\nDelivery/pickup: ${document.getElementById("checkout-address").value.trim()}\nTotal: KSh ${Number(result.total).toLocaleString()}\n${paymentDetails}\nI will share my M-Pesa confirmation code here after paying.`);
+          const deadline = result.expires_at ? new Date(result.expires_at).toLocaleString() : "45 minutes after placing the order";
+          const message = encodeURIComponent(`Hi Kicks Mtaani, I placed order ${result.order_number}.\nName: ${document.getElementById("checkout-name").value.trim()}\nPhone: ${document.getElementById("checkout-phone").value.trim()}\nDelivery/pickup: ${document.getElementById("checkout-address").value.trim()}\nTotal: KSh ${Number(result.total).toLocaleString()}\nPayment deadline: ${deadline} (45 minutes after placing the order).\n${paymentDetails}\nI will share my M-Pesa confirmation code here after paying.`);
           const url = `https://wa.me/${WHATSAPP_NUMBER}?text=${message}`;
           if (waWindow) waWindow.location.href = url;
           else window.location.href = url;
-          alert(`Order ${result.order_number} was created and the items are reserved. Continue in WhatsApp to coordinate fulfillment.`);
+          alert(`Order ${result.order_number} was created. Pay and send your M-Pesa confirmation code in WhatsApp within 45 minutes to keep the reservation.`);
         } catch (error) {
           if (waWindow) waWindow.close();
           alert(error.message);

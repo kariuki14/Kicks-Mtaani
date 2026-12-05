@@ -77,7 +77,10 @@ class Order(Base):
     __table_args__ = (
         CheckConstraint("total >= 0", name="order_total_non_negative"),
         CheckConstraint("status IN ('pending', 'confirmed', 'cancelled', 'fulfilled')", name="order_status_valid"),
-        CheckConstraint("payment_status IN ('unpaid', 'paid')", name="order_payment_status_valid"),
+        CheckConstraint(
+            "payment_status IN ('unpaid', 'paid', 'refund_pending', 'refunded')",
+            name="order_payment_status_valid",
+        ),
         UniqueConstraint("payment_reference", name="uq_orders_payment_reference"),
     )
 
