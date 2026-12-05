@@ -410,6 +410,22 @@ def create_order(
     return _order_payload(order)
 
 
+@router.get("/orders/mine")
+def list_my_orders(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    orders = (
+        db.query(Order)
+        .options(selectinload(Order.items))
+        .filter(Order.customer_id == current_user.id)
+        .order_by(Order.created_at.desc())
+        .limit(100)
+        .all()
+    )
+    return [_order_payload(order) for order in orders]
+
+
 @router.post("/orders/{order_id}/cancel")
 def cancel_order(
     order_id: int,

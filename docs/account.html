@@ -352,6 +352,16 @@
         text-decoration: none;
       }
 
+      .order-history { margin-top:28px; text-align:left; }
+      .order-history-heading { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:12px; }
+      .order-history-heading h3 { margin:0; font-size:18px; }
+      .order-refresh { border:1px solid var(--border-light); background:var(--bg-surface); border-radius:6px; padding:8px 10px; cursor:pointer; }
+      .customer-order { padding:14px; margin:10px 0; border:1px solid var(--border-light); border-radius:8px; background:var(--bg-surface); }
+      .customer-order-top { display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+      .customer-order-items { margin:10px 0; color:var(--text-secondary); font-size:13px; }
+      .customer-order-meta { color:var(--text-muted); font-size:12px; }
+      .customer-order-cancel { margin-top:10px; padding:8px 12px; border:1px solid #fecaca; border-radius:6px; background:#fff; color:#b91c1c; cursor:pointer; }
+
       .account-logout {
         background: transparent;
         border-color: var(--border-light);
@@ -610,6 +620,13 @@
                 </button>
               </div>
             </div>
+            <section class="order-history" aria-labelledby="order-history-title">
+              <div class="order-history-heading">
+                <h3 id="order-history-title">Your orders</h3>
+                <button class="order-refresh" type="button" onclick="loadOrderHistory()">Refresh</button>
+              </div>
+              <div id="orders-list" aria-live="polite">Loading orders…</div>
+            </section>
           </div>
 
           <p class="account-footnote">
@@ -644,6 +661,15 @@
       const authMessage = document.getElementById("auth-message");
       const authTabs = document.querySelector(".auth-tabs");
       const authFootnote = document.querySelector(".account-footnote");
+
+      function escapeHtml(value) {
+        return String(value ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#039;");
+      }
 
       function formatError(payload, fallback) {
         if (!payload) return fallback;
@@ -755,6 +781,47 @@
 
         document.getElementById("admin-link").hidden = user.role !== "admin";
         switchMode("account");
+        loadOrderHistory();
+      }
+
+      async function loadOrderHistory() {
+        const container = document.getElementById("orders-list");
+        const token = localStorage.getItem(TOKEN_KEY);
+        if (!token) return;
+        container.textContent = "Loading orders…";
+        try {
+          const orders = await api("/orders/mine", {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (!orders.length) {
+            container.textContent = "No orders yet. Your placed orders will appear here.";
+            return;
+          }
+          container.innerHTML = orders.map((order) => {
+            const placed = order.created_at ? new Date(order.created_at).toLocaleString() : "";
+            const lines = order.items.map((item) => `${escapeHtml(item.product_name)}${item.size ? ` · ${escapeHtml(item.size)}` : ""} × ${item.quantity} — KSh ${(Number(item.unit_price) * item.quantity).toLocaleString()}`).join("<br>");
+            const payment = order.payment_status === "paid" ? `Paid${order.payment_reference ? ` · ${escapeHtml(order.payment_reference)}` : ""}` : "Awaiting manual payment verification";
+            const orderStatus = { pending: "Awaiting payment", confirmed: "Paid / processing", fulfilled: "Fulfilled", cancelled: "Cancelled" }[order.status] || order.status;
+            const cancel = order.status === "pending" && order.payment_status === "unpaid" ? `<button class="customer-order-cancel" type="button" onclick="cancelCustomerOrder(${order.id})">Cancel unpaid order</button>` : "";
+            return `<article class="customer-order"><div class="customer-order-top"><strong>${escapeHtml(order.order_number)}</strong><strong>KSh ${Number(order.total).toLocaleString()}</strong></div><div class="customer-order-items">${lines}</div><div class="customer-order-meta">Placed ${escapeHtml(placed)} · ${escapeHtml(orderStatus)} · ${escapeHtml(payment)}</div><div class="customer-order-meta">Delivery/pickup: ${escapeHtml(order.delivery_address)}</div>${cancel}</article>`;
+          }).join("");
+        } catch (error) {
+          container.textContent = error.message || "Orders could not be loaded.";
+        }
+      }
+
+      async function cancelCustomerOrder(orderId) {
+        if (!confirm("Cancel this unpaid order and return its items to stock?")) return;
+        try {
+          await api(`/orders/${orderId}/cancel`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${localStorage.getItem(TOKEN_KEY)}` },
+          });
+          setMessage("Order cancelled. Its items are available again.", "success");
+          loadOrderHistory();
+        } catch (error) {
+          setMessage(error.message, "error");
+        }
       }
 
       async function loadProfile() {
