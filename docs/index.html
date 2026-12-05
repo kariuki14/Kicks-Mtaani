@@ -610,7 +610,6 @@
           saveCart();
           updateCartBadge();
           renderCartDrawer();
-          loadProducts();
         }
       }
 
@@ -727,7 +726,17 @@
           saveCart();
           updateCartBadge();
           renderCartDrawer();
-          const message = encodeURIComponent(`Hi Kicks Mtaani, I placed order ${result.order_number} for KSh ${Number(result.total).toLocaleString()}. Please confirm the next steps.`);
+          loadProducts();
+          let paymentDetails = "Please share the current M-Pesa payment details.";
+          try {
+            const detailsResponse = await fetch(`${API_URL}/payment/instructions`);
+            if (detailsResponse.ok) {
+              const details = await detailsResponse.json();
+              const paymentInstruction = (details.instructions || paymentDetails).replace("KSh amount", `KSh ${Number(result.total).toLocaleString()}`);
+              paymentDetails = `${paymentInstruction}${details.account_name ? ` Account name: ${details.account_name}.` : ""}`;
+            }
+          } catch {}
+          const message = encodeURIComponent(`Hi Kicks Mtaani, I placed order ${result.order_number}.\nName: ${document.getElementById("checkout-name").value.trim()}\nPhone: ${document.getElementById("checkout-phone").value.trim()}\nDelivery/pickup: ${document.getElementById("checkout-address").value.trim()}\nTotal: KSh ${Number(result.total).toLocaleString()}\n${paymentDetails}\nI will share my M-Pesa confirmation code here after paying.`);
           const url = `https://wa.me/${WHATSAPP_NUMBER}?text=${message}`;
           if (waWindow) waWindow.location.href = url;
           else window.location.href = url;

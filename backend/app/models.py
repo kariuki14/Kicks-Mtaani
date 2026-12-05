@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Numeric, Boolean, DateTime, CheckConstraint, ForeignKey, func
+from sqlalchemy import Column, Integer, String, Numeric, Boolean, DateTime, CheckConstraint, ForeignKey, UniqueConstraint, func
 from sqlalchemy.orm import relationship
 from app.database import Base
 
@@ -65,6 +65,9 @@ class Order(Base):
     delivery_address = Column(String(500), nullable=False)
     notes = Column(String(1000), nullable=True)
     status = Column(String(32), default="pending", nullable=False, index=True)
+    payment_status = Column(String(24), default="unpaid", server_default="unpaid", nullable=False)
+    payment_reference = Column(String(32), nullable=True)
+    paid_at = Column(DateTime(timezone=True), nullable=True)
     total = Column(Numeric(10, 2), nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
@@ -73,6 +76,8 @@ class Order(Base):
     __table_args__ = (
         CheckConstraint("total >= 0", name="order_total_non_negative"),
         CheckConstraint("status IN ('pending', 'confirmed', 'cancelled', 'fulfilled')", name="order_status_valid"),
+        CheckConstraint("payment_status IN ('unpaid', 'paid')", name="order_payment_status_valid"),
+        UniqueConstraint("payment_reference", name="uq_orders_payment_reference"),
     )
 
 

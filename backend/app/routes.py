@@ -4,10 +4,12 @@ import uuid
 import time
 import requests
 import threading
+from datetime import datetime, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 
 from app.database import get_db
 from app.models import Product, User, Review, Order, OrderItem
@@ -22,6 +24,7 @@ from app.schemas import (
     ReviewCreate,
     ReviewResponse,
     OrderCreate,
+    PaymentConfirmation,
 )
 from app.auth import (
     get_password_hash,
@@ -293,6 +296,9 @@ def _order_payload(order: Order) -> dict:
         "id": order.id,
         "order_number": order.order_number,
         "status": order.status,
+        "payment_status": order.payment_status,
+        "payment_reference": order.payment_reference,
+        "paid_at": order.paid_at,
         "total": order.total,
         "customer_name": order.customer_name,
         "phone": order.phone,
@@ -312,13 +318,38 @@ def _order_payload(order: Order) -> dict:
     }
 
 
+@router.get("/payment/instructions")
+def get_payment_instructions():
+    """Return public manual M-Pesa instructions; never expose provider secrets."""
+    paybill = os.getenv("MPESA_PAYBILL", "").strip()
+    till_number = os.getenv("MPESA_TILL_NUMBER", "").strip()
+    account_name = os.getenv("MPESA_ACCOUNT_NAME", "Kicks Mtaani").strip()
+    custom = os.getenv("MPESA_PAYMENT_INSTRUCTIONS", "").strip()
+    if paybill:
+        instructions = f"Pay KSh amount to Paybill {paybill} using the order number as the account/reference."
+    elif till_number:
+        instructions = f"Pay KSh amount to Till {till_number}, then send the M-Pesa confirmation code on WhatsApp."
+    else:
+        instructions = custom or "Continue in WhatsApp to confirm the current M-Pesa payment details."
+    return {
+        "method": "manual_mpesa",
+        "paybill": paybill or None,
+        "till_number": till_number or None,
+        "account_name": account_name,
+        "instructions": instructions,
+        "verified_automatically": False,
+    }
+
+
 @router.post("/orders", status_code=status.HTTP_201_CREATED)
 def create_order(
     order_in: OrderCreate,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Create a pending order and atomically reserve its inventory."""
+    _check_rate_limit(request, max_requests=10, scope="orders")
     quantities: dict[int, int] = {}
     for item in order_in.items:
         quantities[item.product_id] = quantities.get(item.product_id, 0) + item.quantity
@@ -397,6 +428,98 @@ def cancel_order(
     if not changed:
         db.rollback()
         raise HTTPException(status_code=409, detail="Only pending orders can be cancelled")
+    for item in order.items:
+        if item.product_id is not None:
+            db.query(Product).filter(Product.id == item.product_id).update(
+                {
+                    Product.stock_quantity: Product.stock_quantity + item.quantity,
+                    Product.in_stock: True,
+                },
+                synchronize_session=False,
+            )
+    db.commit()
+    return {"order_number": order.order_number, "status": "cancelled"}
+
+
+@router.get("/admin/orders")
+def list_admin_orders(
+    request: Request,
+    order_status: Optional[str] = None,
+    db: Session = Depends(get_db),
+    _rl: None = Depends(rate_limited),
+    auth: dict = Depends(verify_admin_access),
+):
+    query = db.query(Order).options(selectinload(Order.items), selectinload(Order.customer)).order_by(Order.created_at.desc())
+    if order_status:
+        if order_status not in {"pending", "confirmed", "cancelled", "fulfilled"}:
+            raise HTTPException(status_code=422, detail="Invalid order status filter")
+        query = query.filter(Order.status == order_status)
+    return [{**_order_payload(order), "customer_email": order.customer.email} for order in query.limit(200).all()]
+
+
+@router.post("/admin/orders/{order_id}/confirm-payment")
+def confirm_manual_payment(
+    order_id: int,
+    confirmation: PaymentConfirmation,
+    request: Request,
+    db: Session = Depends(get_db),
+    _rl: None = Depends(rate_limited),
+    auth: dict = Depends(verify_admin_access),
+):
+    order = db.query(Order).filter(Order.id == order_id).with_for_update().first()
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if order.status != "pending" or order.payment_status != "unpaid":
+        raise HTTPException(status_code=409, detail="Only unpaid pending orders can be confirmed")
+    order.payment_reference = confirmation.reference.strip().upper()
+    order.payment_status = "paid"
+    order.status = "confirmed"
+    order.paid_at = datetime.now(timezone.utc)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="That M-Pesa reference is already recorded")
+    return {"order_number": order.order_number, "payment_status": order.payment_status, "status": order.status}
+
+
+@router.post("/admin/orders/{order_id}/fulfill")
+def fulfill_order(
+    order_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    _rl: None = Depends(rate_limited),
+    auth: dict = Depends(verify_admin_access),
+):
+    order = db.query(Order).filter(Order.id == order_id).with_for_update().first()
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if order.status != "confirmed" or order.payment_status != "paid":
+        raise HTTPException(status_code=409, detail="Confirm payment before fulfilling the order")
+    order.status = "fulfilled"
+    db.commit()
+    return {"order_number": order.order_number, "status": order.status}
+
+
+@router.post("/admin/orders/{order_id}/cancel")
+def admin_cancel_order(
+    order_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    _rl: None = Depends(rate_limited),
+    auth: dict = Depends(verify_admin_access),
+):
+    order = db.query(Order).filter(Order.id == order_id).first()
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if order.status != "pending" or order.payment_status != "unpaid":
+        raise HTTPException(status_code=409, detail="Only unpaid pending orders can be cancelled")
+    changed = db.query(Order).filter(
+        Order.id == order_id, Order.status == "pending", Order.payment_status == "unpaid"
+    ).update({Order.status: "cancelled"}, synchronize_session=False)
+    if not changed:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Order is no longer pending")
     for item in order.items:
         if item.product_id is not None:
             db.query(Product).filter(Product.id == item.product_id).update(

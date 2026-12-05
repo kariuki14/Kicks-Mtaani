@@ -55,3 +55,9 @@ cd backend
 
 - Frontend: https://kariuki14.github.io/Kicks-Mtaani/
 - API: https://kicks-mtaani-api.onrender.com
+
+## Orders and manual M-Pesa
+
+Checkout creates a pending order and reserves its inventory. Customers are sent to WhatsApp with the order number and payment instructions. Payment is manual: staff must verify the M-Pesa confirmation in the business statement before selecting **Confirm M-Pesa** in the admin Orders panel. Mark the order fulfilled only after delivery or pickup; cancelling an unpaid order restores its stock.
+
+Configure public payment details in the backend environment (`MPESA_PAYBILL` or `MPESA_TILL_NUMBER`, plus optional `MPESA_ACCOUNT_NAME`). If no destination is configured, customers are asked to confirm the current details through WhatsApp. The app does not verify M-Pesa payments automatically.

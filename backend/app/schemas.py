@@ -88,6 +88,10 @@ class OrderCreate(BaseModel):
     items: list[OrderItemCreate] = Field(..., min_length=1, max_length=30)
 
 
+class PaymentConfirmation(BaseModel):
+    reference: str = Field(..., min_length=6, max_length=32, pattern=r"^[A-Za-z0-9]+$")
+
+
 # ─── USER & AUTH SCHEMAS ─────────────────────────────────────────
 EMAIL_REGEX = r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$"
 
