@@ -473,6 +473,67 @@ def list_admin_orders(
     return [{**_order_payload(order), "customer_email": order.customer.email} for order in query.limit(200).all()]
 
 
+@router.get("/admin/summary")
+def get_admin_summary(
+    request: Request,
+    db: Session = Depends(get_db),
+    _rl: None = Depends(rate_limited),
+    auth: dict = Depends(verify_admin_access),
+):
+    return {
+        "pending_payment": db.query(func.count(Order.id)).filter(Order.status == "pending").scalar() or 0,
+        "paid_to_fulfill": db.query(func.count(Order.id)).filter(Order.status == "confirmed", Order.payment_status == "paid").scalar() or 0,
+        "fulfilled": db.query(func.count(Order.id)).filter(Order.status == "fulfilled").scalar() or 0,
+        "low_stock_products": db.query(func.count(Product.id)).filter(Product.stock_quantity.between(1, 3)).scalar() or 0,
+        "out_of_stock_products": db.query(func.count(Product.id)).filter(Product.stock_quantity == 0).scalar() or 0,
+        "verified_sales": db.query(func.coalesce(func.sum(Order.total), 0)).filter(Order.payment_status == "paid").scalar() or 0,
+    }
+
+
+@router.get("/admin/reviews")
+def list_admin_reviews(
+    request: Request,
+    db: Session = Depends(get_db),
+    _rl: None = Depends(rate_limited),
+    auth: dict = Depends(verify_admin_access),
+):
+    reviews = (
+        db.query(Review)
+        .options(selectinload(Review.user), selectinload(Review.product))
+        .order_by(Review.created_at.desc())
+        .limit(200)
+        .all()
+    )
+    return [
+        {
+            "id": review.id,
+            "product_id": review.product_id,
+            "product_name": review.product.name,
+            "customer_email": review.user.email,
+            "rating": review.rating,
+            "comment": review.comment,
+            "created_at": review.created_at,
+        }
+        for review in reviews
+    ]
+
+
+@router.delete("/admin/reviews/{review_id}")
+def delete_admin_review(
+    review_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    _rl: None = Depends(rate_limited),
+    auth: dict = Depends(verify_admin_access),
+):
+    review = db.query(Review).filter(Review.id == review_id).first()
+    if not review:
+        raise HTTPException(status_code=404, detail="Review not found")
+    db.delete(review)
+    db.commit()
+    return {"message": "Review removed"}
+
+
 @router.post("/admin/orders/{order_id}/confirm-payment")
 def confirm_manual_payment(
     order_id: int,
