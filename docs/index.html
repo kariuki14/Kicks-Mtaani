@@ -767,25 +767,33 @@
         grid.innerHTML = filtered
           .map((p) => {
             const formattedPrice = Number(p.price).toLocaleString();
+            const soldOut = !p.in_stock;
+            const lowStock = !soldOut && Number.isFinite(p.stock_quantity) && p.stock_quantity > 0 && p.stock_quantity <= 3;
+            const reviewText = p.review_count
+              ? `★ ${p.average_rating} · ${p.review_count} ${p.review_count === 1 ? "review" : "reviews"}`
+              : "No reviews yet";
 
-            return `
-              <div class="product-card" onclick="openProductModal(${p.id})" tabindex="0" role="button" aria-label="View ${escapeHtml(p.name)}">
-                <div class="product-card-img-wrap">
-                  ${
-                    p.image_url
-                      ? `<img src="${imgUrl(p.image_url)}" alt="${escapeHtml(p.name)}" loading="lazy" />`
-                      : `<div class="no-img-placeholder">No image</div>`
-                  }
-                </div>
-                <div class="product-card-body">
-                  <span class="product-category">${escapeHtml(p.category || "Basketball")}${p.subcategory ? ` · ${escapeHtml(p.subcategory)}` : ""}</span>
-                  <h3 class="product-title">${escapeHtml(p.name)}</h3>
-                  <div class="product-price">KSh ${formattedPrice}</div>
-                  <div class="product-rating">${p.average_rating ? `★ ${p.average_rating} (${p.review_count} reviews)` : "No reviews yet"}</div>
-                  ${p.in_stock ? "" : `<div class="product-rating">Out of stock</div>`}
-                </div>
-              </div>
-            `;
+           return `
+  <div class="product-card${soldOut ? " is-sold-out" : ""}" onclick="openProductModal(${p.id})" tabindex="0" role="button" aria-label="View ${escapeHtml(p.name)}">
+    <div class="product-card-img-wrap">
+      ${
+        p.image_url
+          ? `<img src="${imgUrl(p.image_url)}" alt="${escapeHtml(p.name)}" loading="lazy" />`
+          : `<div class="no-img-placeholder">No image</div>`
+      }
+      ${soldOut ? `<span class="stock-badge">Out of stock</span>` : ""}
+    </div>
+    <div class="product-card-body">
+      <span class="product-category">${escapeHtml(p.category || "Basketball")}${p.subcategory ? ` · ${escapeHtml(p.subcategory)}` : ""}</span>
+      <h3 class="product-title">${escapeHtml(p.name)}</h3>
+      <div class="product-meta">
+        <div class="product-price"><span class="price-currency">KSh</span><span class="price-amount">${formattedPrice}</span></div>
+        ${lowStock ? `<div class="stock-low">Only ${p.stock_quantity} left</div>` : ""}
+        <div class="product-rating">${reviewText}</div>
+      </div>
+    </div>
+  </div>
+`;
           })
           .join("");
         const subs = window.availableSubcategories || [...new Set(allLoadedProducts.map(p => p.subcategory).filter(Boolean))].sort();
@@ -799,6 +807,11 @@
         if (!product) return;
 
         const formattedPrice = Number(product.price).toLocaleString();
+        const soldOut = !product.in_stock;
+const lowStock = !soldOut && Number.isFinite(product.stock_quantity) && product.stock_quantity > 0 && product.stock_quantity <= 3;
+const reviewText = product.review_count
+  ? `★ ${product.average_rating} · ${product.review_count} ${product.review_count === 1 ? "review" : "reviews"}`
+  : "No reviews yet";
         const waMessage = encodeURIComponent(
           `Hi Kicks Mtaani, I'd like to order ${product.name} (KSh ${formattedPrice}). Is it available?`,
         );
