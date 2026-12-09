@@ -239,11 +239,11 @@
         <div class="category-filter" id="category-filter">
           <button class="category-btn active" data-category="all">All</button>
           <button class="category-btn" data-category="Shoes">Shoes</button>
-          <button class="category-btn" data-category="Accessories">
-            Accessories
+          <button class="category-btn" data-category="Accessories" disabled aria-disabled="true">
+            Accessories <span class="category-soon">Soon</span>
           </button>
         </div>
-        <div class="catalog-controls"><label for="subcategory-filter">Subcategory</label><select id="subcategory-filter"><option value="">All subcategories</option></select></div>
+        <div class="catalog-controls" id="catalog-controls" hidden><label for="subcategory-filter">Subcategory</label><select id="subcategory-filter"><option value="">All subcategories</option></select></div>
 
         <div class="product-grid" id="product-grid">
           <p style="color: #888">Loading products...</p>
@@ -798,8 +798,10 @@
           .join("");
         const subs = window.availableSubcategories || [...new Set(allLoadedProducts.map(p => p.subcategory).filter(Boolean))].sort();
         const select = document.getElementById("subcategory-filter");
-        select.innerHTML = `<option value="">All subcategories</option>` + subs.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
-        select.value = currentSubcategory;
+        if (!document.getElementById("catalog-controls").hidden) {
+          select.innerHTML = `<option value="">All subcategories</option>` + subs.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
+          select.value = currentSubcategory;
+        }
       }
 
       function openProductModal(productId) {
@@ -808,14 +810,27 @@
 
         const formattedPrice = Number(product.price).toLocaleString();
         const soldOut = !product.in_stock;
-const lowStock = !soldOut && Number.isFinite(product.stock_quantity) && product.stock_quantity > 0 && product.stock_quantity <= 3;
-const reviewText = product.review_count
-  ? `★ ${product.average_rating} · ${product.review_count} ${product.review_count === 1 ? "review" : "reviews"}`
-  : "No reviews yet";
+        const lowStock = !soldOut && Number.isFinite(product.stock_quantity) && product.stock_quantity > 0 && product.stock_quantity <= 3;
+        const reviewText = product.review_count
+          ? `★ ${product.average_rating} · ${product.review_count} ${product.review_count === 1 ? "review" : "reviews"}`
+          : null;
         const waMessage = encodeURIComponent(
           `Hi Kicks Mtaani, I'd like to order ${product.name} (KSh ${formattedPrice}). Is it available?`,
         );
         const waUrl = `https://wa.me/${WHATSAPP_NUMBER}?text=${waMessage}`;
+
+        // Build product detail rows (description, colorway, size, condition)
+        const detailRows = [];
+        if (product.description) detailRows.push({ label: "Product Details", value: escapeHtml(product.description) });
+        if (product.colorway)    detailRows.push({ label: "Colorway",        value: escapeHtml(product.colorway) });
+        if (product.size)        detailRows.push({ label: "Size",            value: escapeHtml(product.size) });
+        if (product.condition)   detailRows.push({ label: "Condition",       value: escapeHtml(product.condition) });
+
+        const detailsHtml = detailRows.map(row => `
+          <div class="modal-desc-wrap">
+            <h4 class="modal-desc-heading">${row.label}</h4>
+            <p class="modal-desc">${row.value}</p>
+          </div>`).join("");
 
         const modal = document.getElementById("product-modal");
         const modalContent = document.getElementById("modal-content");
@@ -823,38 +838,52 @@ const reviewText = product.review_count
         modalContent.innerHTML = `
           <div class="modal-grid">
             <div class="modal-img-wrap">
-              ${
-                product.image_url
-                  ? `<img src="${imgUrl(product.image_url)}" alt="${escapeHtml(product.name)}" />`
-                  : `<div class="no-img-placeholder">No image</div>`
-              }
+              ${product.image_url
+                ? `<img src="${imgUrl(product.image_url)}" alt="${escapeHtml(product.name)}" />`
+                : `<div class="no-img-placeholder">No image</div>`}
             </div>
             <div class="modal-info">
               <span class="modal-category">${escapeHtml(product.category || "Basketball")}</span>
               <h2 class="modal-title">${escapeHtml(product.name)}</h2>
               <div class="modal-price">KSh ${formattedPrice}</div>
-              ${
-                product.description
-                  ? `<div class="modal-desc-wrap">
-                       <h4 class="modal-desc-heading">Product Details</h4>
-                       <p class="modal-desc">${escapeHtml(product.description)}</p>
-                     </div>`
-                  : ""
-              }
+              ${lowStock ? `<p class="modal-stock-low">Only ${product.stock_quantity} left</p>` : ""}
+              ${soldOut ? `<p class="modal-stock-out">Out of stock</p>` : ""}
+              ${reviewText ? `<p class="modal-rating">${reviewText}</p>` : ""}
+              ${detailsHtml}
               <div class="modal-actions">
-                <button class="btn btn-secondary modal-add-cart-btn" onclick="addToCartFromModal()" ${product.in_stock ? "" : "disabled"} style="${!product.in_stock ? "opacity:0.5;cursor:not-allowed;" : ""}">
-                  ${product.in_stock ? "Add to Cart" : "Out of Stock"}
+                <button class="btn modal-add-cart-btn" onclick="addToCartFromModal()"
+                  ${soldOut ? 'disabled style="opacity:0.5;cursor:not-allowed;"' : ""}>
+                  ${soldOut ? "Out of Stock" : "Add to cart"}
                 </button>
                 <a href="${waUrl}" target="_blank" rel="noopener noreferrer" class="modal-wa-btn">
                   Order via WhatsApp
                 </a>
               </div>
-              <section class="reviews-panel" id="reviews-panel">
-                <h3>Customer reviews</h3><div id="reviews-list">Loading reviews…</div>
-                <form id="review-form"><label for="review-rating">Your rating</label><select id="review-rating"><option value="5">★★★★★</option><option value="4">★★★★☆</option><option value="3">★★★☆☆</option><option value="2">★★☆☆☆</option><option value="1">★☆☆☆☆</option></select><textarea id="review-comment" maxlength="2000" placeholder="Share your experience"></textarea><button class="btn btn-secondary" type="submit">Submit review</button></form>
-              </section>
             </div>
           </div>
+          <section class="reviews-panel" id="reviews-panel">
+            <h3>Customer reviews</h3>
+            <div id="reviews-list">Loading reviews…</div>
+            <form id="review-form">
+              <div class="review-form-fields">
+                <div class="review-form-col">
+                  <label for="review-rating">Your rating</label>
+                  <select id="review-rating">
+                    <option value="5">★★★★★</option>
+                    <option value="4">★★★★☆</option>
+                    <option value="3">★★★☆☆</option>
+                    <option value="2">★★☆☆☆</option>
+                    <option value="1">★☆☆☆☆</option>
+                  </select>
+                </div>
+                <div class="review-form-col review-form-col--grow">
+                  <label for="review-comment">Your review</label>
+                  <textarea id="review-comment" maxlength="2000" placeholder="Share your experience"></textarea>
+                </div>
+              </div>
+              <button class="btn review-submit-btn" type="submit">Submit review</button>
+            </form>
+          </section>
         `;
 
         currentModalProduct = product;
@@ -963,6 +992,17 @@ const reviewText = product.review_count
             btn.classList.add("active");
             currentCategory = btn.dataset.category;
             currentPage = 1;
+
+            const catalogControls = document.getElementById("catalog-controls");
+            const subcategorySelect = document.getElementById("subcategory-filter");
+            // Show subcategory row only when a specific category is selected
+            const showSubs = currentCategory !== "all";
+            catalogControls.hidden = !showSubs;
+            if (!showSubs) {
+              currentSubcategory = "";
+              subcategorySelect.value = "";
+            }
+
             loadProducts();
           });
         });
@@ -1007,6 +1047,36 @@ const reviewText = product.review_count
             closeCartDrawer();
           }
         });
+
+        // ── Active nav section observer ──────────────────────────────
+        (function () {
+          const navLinks = document.querySelectorAll('.nav-links a[href^="#"]');
+          const sectionIds = [...navLinks].map(a => a.getAttribute('href').slice(1));
+          const sections   = sectionIds.map(id => document.getElementById(id)).filter(Boolean);
+
+          function setActive(id) {
+            navLinks.forEach(a => {
+              const matches = a.getAttribute('href') === '#' + id;
+              a.classList.toggle('nav-active', matches);
+            });
+          }
+
+          // Start with the topmost section active
+          if (sectionIds.length) setActive(sectionIds[0]);
+
+          const observer = new IntersectionObserver(
+            (entries) => {
+              // Pick the entry that is most visible (highest intersectionRatio)
+              const visible = entries
+                .filter(e => e.isIntersecting)
+                .sort((a, b) => b.intersectionRatio - a.intersectionRatio);
+              if (visible.length) setActive(visible[0].target.id);
+            },
+            { threshold: [0.15, 0.4] }
+          );
+
+          sections.forEach(s => observer.observe(s));
+        })();
 
         // Initial load
         initCart();

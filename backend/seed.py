@@ -13,6 +13,7 @@ products = [
     {
         "name": "Nike Kyrie 4",
         "category": "Shoes",
+        "subcategory": "Kyrie",
         "price": 1250.0,
         "description": "Classic Kyrie silhouette, white with orange sole",
         "in_stock": True
@@ -20,6 +21,7 @@ products = [
     {
         "name": "Nike Kyrie 3",
         "category": "Shoes",
+        "subcategory": "Kyrie",
         "price": 1200.0,
         "description": "Kyrie 3 signature shoe, clean colorway",
         "in_stock": True
@@ -27,6 +29,7 @@ products = [
     {
         "name": "Nike LeBron Soldier 11",
         "category": "Shoes",
+        "subcategory": "LeBron",
         "price": 1150.0,
         "description": "LeBron Soldier 11, white with navy straps",
         "in_stock": True
@@ -34,6 +37,7 @@ products = [
     {
         "name": "Nike LeBron 16",
         "category": "Shoes",
+        "subcategory": "LeBron",
         "price": 1500.0,
         "description": "LeBron 16, white/red with gold branding",
         "in_stock": True
@@ -41,6 +45,7 @@ products = [
     {
         "name": "Nike PG",
         "category": "Shoes",
+        "subcategory": "PG",
         "price": 1350.0,
         "description": "Paul George signature, clean all-white",
         "in_stock": True
@@ -48,6 +53,7 @@ products = [
     {
         "name": "Way of Wade 9",
         "category": "Shoes",
+        "subcategory": "Way of Wade",
         "price": 1550.0,
         "description": "Way of Wade 9, purple/black colorway",
         "in_stock": True

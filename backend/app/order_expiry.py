@@ -2,31 +2,39 @@
 from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
+from sqlalchemy import inspect as sa_inspect
 
-from app.database import SessionLocal
+from app.database import SessionLocal, engine
 from app.models import Order, OrderItem, Product
 
 
-def expire_unpaid_orders(db: Session, batch_size: int = 100) -> int:
-    """Cancel expired unpaid orders once and return their stock atomically."""
+def _supports_skip_locked() -> bool:
+    """Return True only for databases that support SKIP LOCKED (Postgres, MySQL 8+)."""
+    return engine.dialect.name not in ("sqlite",)
+
+
+def expire_unpaid_orders(db: Session, batch_size: int = 100, *, commit: bool = True) -> int:
+    """Cancel expired unpaid orders once and return their stock atomically.
+
+    Pass ``commit=False`` when called from within an existing transaction so the
+    caller controls the commit boundary.
+    """
     now = datetime.now(timezone.utc)
     expired_count = 0
-    expired_ids = [
-        row.id
-        for row in (
-            db.query(Order.id)
-            .filter(
-                Order.status == "pending",
-                Order.payment_status == "unpaid",
-                Order.expires_at.isnot(None),
-                Order.expires_at <= now,
-            )
-            .order_by(Order.expires_at)
-            .with_for_update(skip_locked=True)
-            .limit(batch_size)
-            .all()
+    candidate_q = (
+        db.query(Order.id)
+        .filter(
+            Order.status == "pending",
+            Order.payment_status == "unpaid",
+            Order.expires_at.isnot(None),
+            Order.expires_at <= now,
         )
-    ]
+        .order_by(Order.expires_at)
+        .limit(batch_size)
+    )
+    if _supports_skip_locked():
+        candidate_q = candidate_q.with_for_update(skip_locked=True)
+    expired_ids = [row.id for row in candidate_q.all()]
 
     for order_id in expired_ids:
         changed = (
@@ -55,8 +63,10 @@ def expire_unpaid_orders(db: Session, batch_size: int = 100) -> int:
                 synchronize_session=False,
             )
         expired_count += 1
-    db.flush()
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     return expired_count
 
 

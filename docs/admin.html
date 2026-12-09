@@ -383,7 +383,8 @@
         </div>
         <div class="form-group">
           <label for="new-subcategory">Subcategory</label>
-          <input type="text" id="new-subcategory" placeholder="e.g. Basketball shoes" />
+          <input type="text" id="new-subcategory" placeholder="e.g. Kyrie" list="subcategory-list" autocomplete="off" />
+          <datalist id="subcategory-list"></datalist>
         </div>
         <div class="form-group">
           <label for="new-category">Category *</label>
@@ -616,6 +617,15 @@
           if (!res.ok) throw new Error(`Server returned ${res.status}`);
           const payload = await res.json();
           loadedProducts = Array.isArray(payload) ? payload : payload.items;
+
+          // Populate subcategory datalist from live product data
+          const dl = document.getElementById("subcategory-list");
+          if (dl) {
+            const unique = [...new Set(
+              loadedProducts.map(p => p.subcategory).filter(Boolean)
+            )].sort();
+            dl.innerHTML = unique.map(s => `<option value="${s}"></option>`).join("");
+          }
 
           if (loadedProducts.length === 0) {
             tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; color:#888;">No products in catalog yet.</td></tr>`;

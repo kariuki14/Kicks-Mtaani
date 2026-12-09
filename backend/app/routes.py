@@ -93,9 +93,14 @@ def _check_rate_limit(
             )
         recent.append(now)
         _rate_limits[key] = recent
-        # Occasionally drop entries whose requests have all expired
-        if len(_rate_limits) > 5000:
-            for k in [k for k, v in _rate_limits.items() if not v or now - v[-1] >= RATE_LIMIT_WINDOW]:
+        # Purge stale entries to prevent unbounded memory growth.
+        # Run the sweep every time the dict exceeds 1 000 keys to bound overhead.
+        if len(_rate_limits) > 1000:
+            stale = [
+                k for k, v in _rate_limits.items()
+                if not v or now - v[-1] >= RATE_LIMIT_WINDOW
+            ]
+            for k in stale:
                 del _rate_limits[k]
 
 
@@ -373,7 +378,7 @@ def create_order(
 ):
     """Create a pending order and atomically reserve its inventory."""
     _check_rate_limit(request, max_requests=10, scope="orders")
-    expire_unpaid_orders(db)
+    expire_unpaid_orders(db, commit=False)
     # Serialize per-customer checkouts so simultaneous requests cannot bypass the cap.
     db.query(User.id).filter(User.id == current_user.id).with_for_update().first()
     open_orders = (
@@ -478,17 +483,17 @@ def cancel_order(
     current_user: User = Depends(get_current_user),
 ):
     """Cancel an unconfirmed order and return its reserved units to inventory."""
-    order = db.query(Order).filter(Order.id == order_id, Order.customer_id == current_user.id).first()
+    order = (
+        db.query(Order)
+        .filter(Order.id == order_id, Order.customer_id == current_user.id)
+        .with_for_update()
+        .first()
+    )
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
-    changed = (
-        db.query(Order)
-        .filter(Order.id == order_id, Order.customer_id == current_user.id, Order.status == "pending")
-        .update({Order.status: "cancelled"}, synchronize_session=False)
-    )
-    if not changed:
-        db.rollback()
+    if order.status != "pending":
         raise HTTPException(status_code=409, detail="Only pending orders can be cancelled")
+    order.status = "cancelled"
     for item in order.items:
         if item.product_id is not None:
             db.query(Product).filter(Product.id == item.product_id).update(
@@ -589,7 +594,7 @@ def confirm_manual_payment(
     auth: dict = Depends(verify_admin_access),
 ):
     # Do not accept a late manual payment after the order's stock was released.
-    expire_unpaid_orders(db)
+    expire_unpaid_orders(db, commit=False)
     order = db.query(Order).filter(Order.id == order_id).with_for_update().first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
@@ -624,7 +629,7 @@ def resolve_late_payment(
     auth: dict = Depends(verify_admin_access),
 ):
     """Record a late M-Pesa payment and either re-reserve or refund it."""
-    expire_unpaid_orders(db)
+    expire_unpaid_orders(db, commit=False)
     order = (
         db.query(Order)
         .options(selectinload(Order.items))
@@ -741,17 +746,18 @@ def admin_cancel_order(
     _rl: None = Depends(rate_limited),
     auth: dict = Depends(verify_admin_access),
 ):
-    order = db.query(Order).filter(Order.id == order_id).first()
+    order = (
+        db.query(Order)
+        .options(selectinload(Order.items))
+        .filter(Order.id == order_id)
+        .with_for_update()
+        .first()
+    )
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
     if order.status != "pending" or order.payment_status != "unpaid":
         raise HTTPException(status_code=409, detail="Only unpaid pending orders can be cancelled")
-    changed = db.query(Order).filter(
-        Order.id == order_id, Order.status == "pending", Order.payment_status == "unpaid"
-    ).update({Order.status: "cancelled"}, synchronize_session=False)
-    if not changed:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="Order is no longer pending")
+    order.status = "cancelled"
     for item in order.items:
         if item.product_id is not None:
             db.query(Product).filter(Product.id == item.product_id).update(
@@ -858,12 +864,23 @@ def upload_image(
         }
         if supabase_key.startswith("eyJ"):  # legacy JWT-style keys also need Bearer
             headers["Authorization"] = f"Bearer {supabase_key}"
-        res = requests.post(
-            f"{supabase_url}/storage/v1/object/{bucket}/{safe_filename}",
-            headers=headers,
-            data=file_bytes,
-            timeout=30,
-        )
+        try:
+            res = requests.post(
+                f"{supabase_url}/storage/v1/object/{bucket}/{safe_filename}",
+                headers=headers,
+                data=file_bytes,
+                timeout=(5, 20),  # (connect_timeout, read_timeout) in seconds
+            )
+        except requests.Timeout:
+            raise HTTPException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                detail="Image storage upload timed out",
+            )
+        except requests.RequestException:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Image storage upload failed",
+            )
         if not res.ok:
             print(f"Supabase upload failed: {res.status_code} {res.text}", flush=True)
             raise HTTPException(

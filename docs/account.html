@@ -35,7 +35,7 @@
         overflow: hidden;
         display: flex;
         flex-direction: column;
-        justify-content: center;
+        justify-content: space-between;
         padding: 56px 48px;
         background-color: var(--secondary-black);
         background-image:
@@ -58,7 +58,7 @@
         width: 420px;
         height: 420px;
         border: 2px solid rgba(255, 255, 255, 0.08);
-        border-radius: 50%;
+        border-radius: var(--radius-full);
       }
 
       .account-eyebrow {
@@ -88,33 +88,6 @@
         max-width: 340px;
         color: var(--text-inverted-muted);
         font-size: 15px;
-      }
-
-      .account-perks {
-        position: relative;
-        z-index: 1;
-        display: grid;
-        gap: 12px;
-        margin-top: 36px;
-        list-style: none;
-      }
-
-      .account-perks li {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        color: var(--text-inverted);
-        font-size: 13px;
-        font-weight: 600;
-      }
-
-      .account-perks li::before {
-        content: "";
-        width: 6px;
-        height: 6px;
-        background: var(--text-inverted);
-        border-radius: 50%;
-        flex: none;
       }
 
       .auth-card {
@@ -322,7 +295,7 @@
         margin: 0;
         background: var(--secondary-black);
         color: var(--text-inverted);
-        border-radius: 50%;
+        border-radius: var(--radius-full);
         font-size: 28px;
         font-weight: 900;
         text-transform: uppercase;
@@ -370,15 +343,15 @@
       .order-history-heading { display:flex; justify-content:space-between; align-items:flex-start; gap:18px; margin-bottom:22px; }
       .order-history-heading h3 { margin:0 0 5px; font-size:22px; }
       .order-history-heading p { margin:0; color:var(--text-muted); font-size:13px; }
-      .order-refresh { border:1px solid var(--border-light); background:var(--bg-surface); border-radius:6px; padding:9px 12px; color:var(--text-primary); font:inherit; font-size:12px; font-weight:700; cursor:pointer; }
+      .order-refresh { border:1px solid var(--border-light); background:var(--bg-surface); border-radius: var(--radius-control); padding:9px 12px; color:var(--text-primary); font:inherit; font-size:12px; font-weight:700; cursor:pointer; }
       .order-refresh:hover { background:var(--bg-subtle); }
       .customer-orders-list { display:grid; gap:12px; }
-      .customer-order { padding:18px 20px; border:1px solid var(--border-light); border-radius:8px; background:var(--bg-surface); }
+      .customer-order { padding:18px 20px; border:1px solid var(--border-light); border-radius: var(--radius-card); background:var(--bg-surface); }
       .customer-order-top { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:16px; }
       .customer-order-number small { display:block; margin-bottom:3px; color:var(--text-muted); font-size:10px; font-weight:800; letter-spacing:.8px; text-transform:uppercase; }
       .customer-order-number strong { font-size:15px; }
       .customer-order-total { font-size:16px; white-space:nowrap; }
-      .customer-order-status { display:inline-flex; align-items:center; min-height:28px; padding:4px 9px; border-radius:999px; background:#f4f4f5; color:#52525b; font-size:11px; font-weight:800; white-space:nowrap; }
+      .customer-order-status { display:inline-flex; align-items:center; min-height:28px; padding:4px 9px; border-radius: var(--radius-pill); background:#f4f4f5; color:#52525b; font-size:11px; font-weight:800; white-space:nowrap; }
       .customer-order-status.is-paid { background:#ecfdf3; color:#15803d; }
       .customer-order-status.is-cancelled { background:#fef2f2; color:#b91c1c; }
       .customer-order-items { display:grid; gap:5px; margin:15px 0; padding:13px 0; border-top:1px solid var(--border-subtle); border-bottom:1px solid var(--border-subtle); color:var(--text-secondary); font-size:13px; }
@@ -386,10 +359,10 @@
       .customer-order-items span { color:var(--text-muted); white-space:nowrap; }
       .customer-order-footer { display:flex; align-items:flex-end; justify-content:space-between; gap:14px; }
       .customer-order-meta { display:grid; gap:4px; color:var(--text-muted); font-size:12px; }
-      .customer-order-cancel { flex:none; padding:8px 11px; border:1px solid #fecaca; border-radius:6px; background:#fff; color:#b91c1c; font:inherit; font-size:12px; font-weight:700; cursor:pointer; }
+      .customer-order-cancel { flex:none; padding:8px 11px; border:1px solid #fecaca; border-radius: var(--radius-control); background:#fff; color:#b91c1c; font:inherit; font-size:12px; font-weight:700; cursor:pointer; }
       .customer-order-cancel:hover { background:#fef2f2; }
-      .orders-empty { padding:42px 20px; border:1px dashed var(--border-light); border-radius:8px; text-align:center; }
-      .orders-empty-icon { display:grid; place-items:center; width:42px; height:42px; margin:0 auto 12px; border-radius:50%; background:var(--bg-subtle); font-size:20px; }
+      .orders-empty { padding:42px 20px; border:1px dashed var(--border-light); border-radius: var(--radius-card); text-align:center; }
+      .orders-empty-icon { display:grid; place-items:center; width:42px; height:42px; margin:0 auto 12px; border-radius: var(--radius-full); background:var(--bg-subtle); font-size:20px; }
       .orders-empty h4 { margin:0 0 5px; font-size:15px; }
       .orders-empty p { margin:0 0 16px; color:var(--text-muted); font-size:13px; }
       .orders-empty a { display:inline-flex; padding:10px 14px; background:var(--accent-primary); color:var(--text-inverted); text-decoration:none; font-size:11px; font-weight:800; letter-spacing:.6px; text-transform:uppercase; }
@@ -397,6 +370,91 @@
       .account-shell--member .account-intro { display:none; }
       .account-shell--member .auth-card { display:block; padding:0; }
       .account-shell--member .account-footnote { display:none; }
+
+      /* ── Staggered entrance animation ─────────────────────────────
+         Elements start invisible + shifted down 18px.
+         Adding .anim-ready triggers the fade-and-rise.
+         Each element carries its own --anim-delay custom property.
+      ────────────────────────────────────────────────────────────── */
+      @keyframes fadeRise {
+        from {
+          opacity: 0;
+          transform: translateY(18px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      [data-anim] {
+        opacity: 0;
+        transform: translateY(18px);
+      }
+
+      [data-anim].anim-ready {
+        animation: fadeRise 0.44s cubic-bezier(0.22, 1, 0.36, 1) both;
+        animation-delay: var(--anim-delay, 0s);
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        [data-anim],
+        [data-anim].anim-ready {
+          opacity: 1;
+          transform: none;
+          animation: none;
+        }
+      }
+
+      /* Heading above tabs matching Figma */
+      .auth-card-heading {
+        margin-bottom: 24px;
+      }
+
+      .auth-card-heading h2 {
+        font-size: clamp(22px, 4vw, 28px);
+        font-weight: 900;
+        letter-spacing: -0.5px;
+        margin: 0 0 6px;
+        color: var(--text-primary);
+      }
+
+      .auth-card-heading p {
+        margin: 0;
+        font-size: 14px;
+        color: var(--text-muted);
+      }
+
+      /* Numbered perks row at bottom of dark panel (Figma) */
+      .account-perks {
+        position: relative;
+        z-index: 1;
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 0 24px;
+        margin-top: auto;
+        padding-top: 36px;
+        border-top: 1px solid rgba(255,255,255,0.12);
+        list-style: none;
+      }
+
+      .account-perks li {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        color: var(--text-inverted);
+        font-size: 13px;
+        font-weight: 600;
+      }
+
+      .perk-num {
+        display: block;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 1px;
+        color: var(--text-inverted-muted);
+        margin-bottom: 2px;
+      }
 
       .account-logout {
         background: transparent;
@@ -485,7 +543,7 @@
 
     <main class="account-main">
       <section class="account-shell" aria-label="Kicks Mtaani account">
-        <div class="account-intro">
+        <div class="account-intro" data-anim style="--anim-delay:0s">
           <p class="account-eyebrow">Kicks Mtaani Account</p>
           <h2 id="account-heading">Join the squad.</h2>
           <p>
@@ -493,14 +551,18 @@
             faster next time you shop.
           </p>
           <ul class="account-perks">
-            <li>Faster checkout</li>
-            <li>Track your orders</li>
-            <li>First access to new drops</li>
+            <li><span class="perk-num">01</span>Faster checkout</li>
+            <li><span class="perk-num">02</span>Track your orders</li>
+            <li><span class="perk-num">03</span>First access to new drops</li>
           </ul>
         </div>
 
         <div class="auth-card">
-          <div class="auth-tabs" role="tablist" aria-label="Login or register">
+          <div class="auth-card-heading" data-anim style="--anim-delay:0.08s">
+            <h2 id="auth-heading">Welcome back</h2>
+            <p id="auth-subheading">Log in to manage your orders and account.</p>
+          </div>
+          <div class="auth-tabs" data-anim style="--anim-delay:0.18s" role="tablist" aria-label="Login or register">
             <button
               class="auth-tab active"
               id="tab-login"
@@ -509,7 +571,7 @@
               aria-selected="true"
               aria-controls="panel-login"
             >
-              Login
+              Log in
             </button>
             <button
               class="auth-tab"
@@ -532,7 +594,7 @@
             aria-labelledby="tab-login"
           >
             <form id="login-form" novalidate>
-              <div class="auth-field">
+              <div class="auth-field" data-anim style="--anim-delay:0.28s">
                 <label for="login-email">Email</label>
                 <input
                   type="email"
@@ -543,7 +605,7 @@
                   required
                 />
               </div>
-              <div class="auth-field">
+              <div class="auth-field" data-anim style="--anim-delay:0.36s">
                 <label for="login-password">Password</label>
                 <div class="password-wrap">
                   <input
@@ -563,11 +625,11 @@
                   </button>
                 </div>
               </div>
-              <button class="auth-submit" id="login-submit" type="submit">
-                Login
+              <button class="auth-submit" data-anim style="--anim-delay:0.46s" id="login-submit" type="submit">
+                Log in
               </button>
             </form>
-            <p class="auth-switch">
+            <p class="auth-switch" data-anim style="--anim-delay:0.56s">
               New here?
               <button type="button" data-switch="register">
                 Create an account
@@ -582,7 +644,7 @@
             aria-labelledby="tab-register"
           >
             <form id="register-form" novalidate>
-              <div class="auth-field">
+              <div class="auth-field" data-anim style="--anim-delay:0.28s">
                 <label for="register-email">Email</label>
                 <input
                   type="email"
@@ -593,7 +655,7 @@
                   required
                 />
               </div>
-              <div class="auth-field">
+              <div class="auth-field" data-anim style="--anim-delay:0.36s">
                 <label for="register-password">Password</label>
                 <div class="password-wrap">
                   <input
@@ -616,7 +678,7 @@
                 </div>
                 <p class="auth-hint">Use 8–72 characters.</p>
               </div>
-              <div class="auth-field">
+              <div class="auth-field" data-anim style="--anim-delay:0.44s">
                 <label for="register-confirm">Confirm password</label>
                 <div class="password-wrap">
                   <input
@@ -638,13 +700,13 @@
                   </button>
                 </div>
               </div>
-              <button class="auth-submit" id="register-submit" type="submit">
+              <button class="auth-submit" data-anim style="--anim-delay:0.56s" id="register-submit" type="submit">
                 Create account
               </button>
             </form>
-            <p class="auth-switch">
+            <p class="auth-switch" data-anim style="--anim-delay:0.66s">
               Already have an account?
-              <button type="button" data-switch="login">Login</button>
+              <button type="button" data-switch="login">Log in</button>
             </p>
           </div>
 
@@ -691,7 +753,7 @@
             </section>
           </div>
 
-          <p class="account-footnote">
+          <p class="account-footnote" data-anim style="--anim-delay:0.76s">
             By continuing you agree to shop fairly and keep your account secure.
           </p>
         </div>
@@ -699,6 +761,10 @@
     </main>
 
     <script>
+      // ── Staggered entrance: add .anim-ready to all animated elements ──
+      document.addEventListener("DOMContentLoaded", () => {
+        document.querySelectorAll("[data-anim]").forEach(el => el.classList.add("anim-ready"));
+      });
       const API_URL =
         window.location.protocol === "file:"
           ? "http://127.0.0.1:8001/api"
@@ -802,6 +868,26 @@
 
         authTabs.hidden = isAccount;
         authFootnote.hidden = isAccount;
+
+        // Update heading above tabs to match Figma
+        const heading = document.getElementById("auth-heading");
+        const subheading = document.getElementById("auth-subheading");
+        const cardHeading = document.querySelector(".auth-card-heading");
+        if (heading && subheading && cardHeading) {
+          if (isAccount) {
+            cardHeading.hidden = true;
+          } else {
+            cardHeading.hidden = false;
+            if (isRegister) {
+              heading.textContent = "Create your account";
+              subheading.textContent = "Sign up for faster checkout and order tracking.";
+            } else {
+              heading.textContent = "Welcome back";
+              subheading.textContent = "Log in to manage your orders and account.";
+            }
+          }
+        }
+
         clearMessage();
       }
 
