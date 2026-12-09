@@ -1047,30 +1047,48 @@
         });
 
         // ── Active nav section observer ──────────────────────────────
+        // ── Active nav section observer ──────────────────────────────
         (function () {
           const navLinks = document.querySelectorAll('.nav-links a[href^="#"]');
           const sectionIds = [...navLinks].map(a => a.getAttribute('href').slice(1));
-          const sections   = sectionIds.map(id => document.getElementById(id)).filter(Boolean);
+          const sections = sectionIds.map(id => document.getElementById(id)).filter(Boolean);
+          const ratios = new Map(sections.map(s => [s.id, 0]));
 
           function setActive(id) {
             navLinks.forEach(a => {
-              const matches = a.getAttribute('href') === '#' + id;
-              a.classList.toggle('nav-active', matches);
+              const isMatch = a.getAttribute('href') === '#' + id;
+              a.classList.toggle('nav-active', isMatch);
             });
           }
 
-          // Start with the topmost section active
           if (sectionIds.length) setActive(sectionIds[0]);
 
           const observer = new IntersectionObserver(
             (entries) => {
-              // Pick the entry that is most visible (highest intersectionRatio)
-              const visible = entries
-                .filter(e => e.isIntersecting)
-                .sort((a, b) => b.intersectionRatio - a.intersectionRatio);
-              if (visible.length) setActive(visible[0].target.id);
+              entries.forEach(entry => {
+                ratios.set(entry.target.id, entry.isIntersecting ? entry.intersectionRatio : 0);
+              });
+
+              // Also handle reaching the very bottom of the page -> highlight Contact
+              const atBottom =
+                window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 24;
+              if (atBottom && sectionIds.includes('contact')) {
+                setActive('contact');
+                return;
+              }
+
+              let bestId = null;
+              let bestRatio = 0;
+              ratios.forEach((ratio, id) => {
+                if (ratio > bestRatio) {
+                  bestRatio = ratio;
+                  bestId = id;
+                }
+              });
+
+              if (bestId) setActive(bestId);
             },
-            { threshold: [0.15, 0.4] }
+            { threshold: [0, 0.15, 0.35, 0.6] }
           );
 
           sections.forEach(s => observer.observe(s));

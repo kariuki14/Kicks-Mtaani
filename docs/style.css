@@ -1036,18 +1036,20 @@ main {
 }
 
 .cart-drawer {
-  position: fixed;
+ position: fixed;
   top: 0;
   right: 0;
   width: 380px;
   max-width: 90vw;
   height: 100vh;
+  height: 100dvh;
   background: var(--bg-surface);
   border-left: 1px solid var(--border-light);
   box-shadow: -4px 0 24px rgba(0, 0, 0, 0.1);
   z-index: 999;
   display: flex;
   flex-direction: column;
+  overflow-y: auto;
   transform: translateX(100%);
   transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
@@ -1057,6 +1059,10 @@ main {
 }
 
 .cart-drawer-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg-surface);
   padding: 20px 24px;
   border-bottom: 1px solid var(--border-light);
   display: flex;
@@ -1085,8 +1091,7 @@ main {
 }
 
 .cart-drawer-items {
-  flex: 1;
-  overflow-y: auto;
+  flex: 1 0 auto;
   padding: 16px 24px;
 }
 
@@ -1206,9 +1211,7 @@ main {
 }
 
 .cart-drawer-footer {
-  max-height: 58vh;
-  overflow-y: auto;
-  padding: 20px 24px;
+  padding: 20px 24px calc(32px + env(safe-area-inset-bottom));
   border-top: 1px solid var(--border-light);
   background: var(--bg-surface);
 }
