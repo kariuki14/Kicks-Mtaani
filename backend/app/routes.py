@@ -42,15 +42,18 @@ router = APIRouter()
 MAX_OPEN_UNPAID_ORDERS = 3
 
 # ─── Cloudinary Configuration ────────────────────────────────────
-if os.getenv("CLOUDINARY_URL") or (
+if os.getenv("CLOUDINARY_URL"):
+    # The SDK reads CLOUDINARY_URL by itself; don't override it.
+    cloudinary.config(secure=True)
+elif (
     os.getenv("CLOUDINARY_CLOUD_NAME")
     and os.getenv("CLOUDINARY_API_KEY")
     and os.getenv("CLOUDINARY_API_SECRET")
 ):
     cloudinary.config(
-        cloud_name=os.getenv("CLOUDINARY_CLOUD_NAME"),
-        api_key=os.getenv("CLOUDINARY_API_KEY"),
-        api_secret=os.getenv("CLOUDINARY_API_SECRET"),
+        cloud_name=os.getenv("CLOUDINARY_CLOUD_NAME").strip(),
+        api_key=os.getenv("CLOUDINARY_API_KEY").strip(),
+        api_secret=os.getenv("CLOUDINARY_API_SECRET").strip(),
         secure=True,
     )
 
@@ -888,11 +891,15 @@ def upload_image(
             )
             product.image_url = upload_result["secure_url"]
         except Exception as exc:
-            print(f"Cloudinary upload failed: {exc}", flush=True)
+            print(
+                f"Cloudinary upload failed: {str(exc)[:200]} | "
+                f"cloud_name={cloudinary.config().cloud_name!r}",
+                flush=True,
+            )
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Image storage upload failed",
-            )
+                detail="Image upload to Cloudinary failed",
+            ) from exc
     else:
         # Local fallback: save to disk
         target_path = os.path.join(UPLOAD_DIR, safe_filename)

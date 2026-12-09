@@ -491,11 +491,11 @@
 
     <script>
      const API_URL =
-  window.location.protocol === "file:"
-    ? "http://127.0.0.1:8001/api"
-    : window.location.protocol === "http:"
-      ? `http://${window.location.hostname}:8001/api`
-      : "https://api.kicksmtaanike.live/api";
+      window.location.protocol === "file:"
+      ? "http://127.0.0.1:8001/api"
+      : window.location.protocol === "http:"
+       ? `http://${window.location.hostname}:8001/api`
+       : "https://api.kicksmtaanike.live/api";
 
       const BACKEND_BASE = API_URL.replace("/api", "");
       const imgUrl = (u) => (u && u.startsWith("http") ? u : BACKEND_BASE + u);
