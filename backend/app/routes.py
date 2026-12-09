@@ -4,6 +4,8 @@ import uuid
 import time
 import requests
 import threading
+import cloudinary
+import cloudinary.uploader
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request, status
@@ -39,6 +41,20 @@ from app.auth import (
 router = APIRouter()
 MAX_OPEN_UNPAID_ORDERS = 3
 
+# ─── Cloudinary Configuration ────────────────────────────────────
+if os.getenv("CLOUDINARY_URL") or (
+    os.getenv("CLOUDINARY_CLOUD_NAME")
+    and os.getenv("CLOUDINARY_API_KEY")
+    and os.getenv("CLOUDINARY_API_SECRET")
+):
+    cloudinary.config(
+        cloud_name=os.getenv("CLOUDINARY_CLOUD_NAME"),
+        api_key=os.getenv("CLOUDINARY_API_KEY"),
+        api_secret=os.getenv("CLOUDINARY_API_SECRET"),
+        secure=True,
+    )
+
+
 @router.get("/health")
 def health_check(db: Session = Depends(get_db)):
     """Readiness check retained at the existing health URL."""
@@ -62,6 +78,7 @@ def _database_readiness(db: Session) -> dict:
         return {"status": "ready", "database": "connected"}
     except SQLAlchemyError:
         raise HTTPException(status_code=503, detail="Database is unavailable")
+
 
 # ─── Upload Directory Configuration ──────────────────────────────
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -140,7 +157,7 @@ def register_user(user_in: UserCreate, request: Request, db: Session = Depends(g
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="A user with this email already exists"
         )
-    
+
     # SECURITY FIX: Disabled auto-admin to prevent privilege escalation attacks
     # Admin users must be created manually via database or secure seed script
     assigned_role = "customer"  # Always assign customer role on registration
@@ -818,10 +835,10 @@ def upload_image(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             detail=f"File exceeds maximum allowed size of {MAX_FILE_SIZE // (1024 * 1024)}MB"
         )
-    
+
     # Verify file is actually an image using magic bytes (imghdr removed in Python 3.13+)
     file.file.seek(0)
-    
+
     # Magic bytes for image formats: https://en.wikipedia.org/wiki/List_of_file_signatures
     def detect_image_type(data: bytes) -> str | None:
         """Detect image type from magic bytes."""
@@ -840,54 +857,42 @@ def upload_image(
         if data[:4] == b'RIFF' and data[8:12] == b'WEBP':
             return 'webp'
         return None
-    
+
     detected_type = detect_image_type(file_bytes[:512])
     if not detected_type or detected_type not in ['jpeg', 'png', 'webp', 'gif']:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"File content is not a valid image. Detected: {detected_type or 'unknown'}"
         )
-    
-        # Sanitize and generate safe unique filename
+
+    # Sanitize and generate safe unique filename
     safe_filename = _sanitize_filename(file.filename)
 
-    supabase_url = os.getenv("SUPABASE_URL", "").rstrip("/")
-    supabase_key = os.getenv("SUPABASE_SECRET_KEY", "")
-    bucket = os.getenv("SUPABASE_BUCKET", "product-images")
+    cloudinary_configured = bool(
+        os.getenv("CLOUDINARY_URL")
+        or (
+            os.getenv("CLOUDINARY_CLOUD_NAME")
+            and os.getenv("CLOUDINARY_API_KEY")
+            and os.getenv("CLOUDINARY_API_SECRET")
+        )
+    )
 
-    if supabase_url and supabase_key:
-        # Permanent storage: Supabase Storage (file_bytes was read and validated above)
-        headers = {
-            "apikey": supabase_key,
-            "Content-Type": file.content_type,
-            "x-upsert": "true",
-        }
-        if supabase_key.startswith("eyJ"):  # legacy JWT-style keys also need Bearer
-            headers["Authorization"] = f"Bearer {supabase_key}"
+    if cloudinary_configured:
+        public_id, _ = os.path.splitext(safe_filename)
         try:
-            res = requests.post(
-                f"{supabase_url}/storage/v1/object/{bucket}/{safe_filename}",
-                headers=headers,
-                data=file_bytes,
-                timeout=(5, 20),  # (connect_timeout, read_timeout) in seconds
+            upload_result = cloudinary.uploader.upload(
+                file_bytes,
+                folder="kicks-mtaani/products",
+                public_id=public_id,
+                resource_type="image",
             )
-        except requests.Timeout:
-            raise HTTPException(
-                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-                detail="Image storage upload timed out",
-            )
-        except requests.RequestException:
+            product.image_url = upload_result["secure_url"]
+        except Exception as exc:
+            print(f"Cloudinary upload failed: {exc}", flush=True)
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail="Image storage upload failed",
             )
-        if not res.ok:
-            print(f"Supabase upload failed: {res.status_code} {res.text}", flush=True)
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Image storage upload failed",
-            )
-        product.image_url = f"{supabase_url}/storage/v1/object/public/{bucket}/{safe_filename}"
     else:
         # Local fallback: save to disk
         target_path = os.path.join(UPLOAD_DIR, safe_filename)
