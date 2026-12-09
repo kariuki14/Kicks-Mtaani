@@ -91,7 +91,7 @@ async def add_security_headers(request: Request, call_next):
 # CORS Configuration
 cors_origins_env = os.getenv(
     "ALLOWED_ORIGINS",
-    "https://kariuki14.github.io,http://127.0.0.1:5500,http://localhost:5500,http://127.0.0.1:8000,http://localhost:8000",
+    "https://kicksmtaanike.live,https://www.kicksmtaanike.live,https://kariuki14.github.io,http://127.0.0.1:5500,http://localhost:5500,http://127.0.0.1:8000,http://localhost:8000",
 )
 allowed_origins = [
     origin.strip() for origin in cors_origins_env.split(",") if origin.strip()
@@ -109,7 +109,7 @@ app.add_middleware(
         r")(:\d+)?$"
     ),
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
     expose_headers=["X-Request-ID"],
 )
