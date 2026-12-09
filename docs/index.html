@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Kicks Mtaani</title>
-    <link rel="stylesheet" href="style.css?v=16" />
+    <link rel="stylesheet" href="style.css?v=17" />
   </head>
   <body>
     <svg aria-hidden="true" style="display: none">
@@ -998,10 +998,8 @@
             // Show subcategory row only when a specific category is selected
             const showSubs = currentCategory !== "all";
             catalogControls.hidden = !showSubs;
-            if (!showSubs) {
-              currentSubcategory = "";
-              subcategorySelect.value = "";
-            }
+            currentSubcategory = "";
+            subcategorySelect.value = "";
 
             loadProducts();
           });
