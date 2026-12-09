@@ -18,6 +18,10 @@ __pycache__/
 .env.*
 !.env.example
 
+# Runtime product uploads (Cloudinary is the durable store in production)
+backend/app/uploads/*
+!backend/app/uploads/.gitkeep
+
 # Logs
 *.log
 

@@ -765,12 +765,13 @@
       document.addEventListener("DOMContentLoaded", () => {
         document.querySelectorAll("[data-anim]").forEach(el => el.classList.add("anim-ready"));
       });
-      const API_URL =
-        window.location.protocol === "file:"
-          ? "http://127.0.0.1:8001/api"
-          : window.location.protocol === "http:"
-            ? `http://${window.location.hostname}:8001/api`
-            : "https://kicks-mtaani-api.onrender.com/api";
+      const API_URL = (() => {
+        const { protocol, hostname, port, origin } = window.location;
+        if (protocol === "file:") return "http://127.0.0.1:8001/api";
+        if (port === "5500") return `http://${hostname}:8001/api`; // local dev static server
+        if (protocol === "http:") return `${origin}/api`; // Docker/nginx same-origin proxy
+        return "https://api.kicksmtaanike.live/api";
+      })();
 
       const TOKEN_KEY = "kicks_customer_token";
       const EMAIL_KEY = "kicks_customer_email";

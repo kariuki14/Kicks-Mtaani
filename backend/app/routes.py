@@ -1,13 +1,13 @@
+import logging
 import os
-import shutil
 import uuid
 import time
-import requests
 import threading
 import cloudinary
 import cloudinary.uploader
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
+from urllib.parse import urlparse, unquote
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request, status
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy import func, text
@@ -40,22 +40,67 @@ from app.auth import (
 
 router = APIRouter()
 MAX_OPEN_UNPAID_ORDERS = 3
+logger = logging.getLogger(__name__)
+
 
 # ─── Cloudinary Configuration ────────────────────────────────────
-if os.getenv("CLOUDINARY_URL"):
-    # The SDK reads CLOUDINARY_URL by itself; don't override it.
-    cloudinary.config(secure=True)
-elif (
-    os.getenv("CLOUDINARY_CLOUD_NAME")
-    and os.getenv("CLOUDINARY_API_KEY")
-    and os.getenv("CLOUDINARY_API_SECRET")
-):
-    cloudinary.config(
-        cloud_name=os.getenv("CLOUDINARY_CLOUD_NAME").strip(),
-        api_key=os.getenv("CLOUDINARY_API_KEY").strip(),
-        api_secret=os.getenv("CLOUDINARY_API_SECRET").strip(),
-        secure=True,
-    )
+# The Cloudinary SDK parses CLOUDINARY_URL / CLOUDINARY_* env vars only once,
+# when its singleton config is created at import time. Configure explicitly
+# here so the result does not depend on import order or on .env being loaded
+# before `import cloudinary` runs. "Configured" is judged from the SDK's
+# actual config, never from raw env presence alone.
+def _env_clean(name: str) -> str:
+    return (os.getenv(name) or "").strip().strip("\"'").strip()
+
+
+def _cloudinary_configured() -> bool:
+    cfg = cloudinary.config()
+    return bool(cfg.cloud_name and cfg.api_key and cfg.api_secret)
+
+
+def _configure_cloudinary() -> bool:
+    cloud_name = _env_clean("CLOUDINARY_CLOUD_NAME")
+    api_key = _env_clean("CLOUDINARY_API_KEY")
+    api_secret = _env_clean("CLOUDINARY_API_SECRET")
+    cloudinary_url = _env_clean("CLOUDINARY_URL")
+
+    if cloud_name and api_key and api_secret:
+        cloudinary.config(
+            cloud_name=cloud_name, api_key=api_key, api_secret=api_secret, secure=True
+        )
+    elif cloudinary_url:
+        parsed = urlparse(cloudinary_url)
+        if parsed.hostname and parsed.username and parsed.password:
+            cloudinary.config(
+                cloud_name=parsed.hostname,
+                api_key=unquote(parsed.username),
+                api_secret=unquote(parsed.password),
+                secure=True,
+            )
+        else:
+            logger.warning(
+                "CLOUDINARY_URL is set but malformed (expected "
+                "cloudinary://<key>:<secret>@<cloud_name>); ignoring it."
+            )
+    elif cloud_name or api_key or api_secret:
+        logger.warning(
+            "Partial Cloudinary configuration: set all of "
+            "CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET "
+            "(or CLOUDINARY_URL). Falling back to local disk uploads."
+        )
+
+    configured = _cloudinary_configured()
+    if not configured:
+        logger.warning(
+            "Cloudinary is NOT configured — product images will be stored on "
+            "local disk under /uploads. On ephemeral hosts (e.g. Render) those "
+            "files are lost on restart/redeploy. Set CLOUDINARY_URL or "
+            "CLOUDINARY_CLOUD_NAME + CLOUDINARY_API_KEY + CLOUDINARY_API_SECRET."
+        )
+    return configured
+
+
+_configure_cloudinary()
 
 
 @router.get("/health")
@@ -129,8 +174,17 @@ def rate_limited(request: Request) -> None:
     _check_rate_limit(request, scope="admin")
 
 
+def upload_rate_limited(request: Request) -> None:
+    """Separate bucket for image uploads so bulk admin work (create + upload
+    per product) does not exhaust the shared admin allowance mid-workflow."""
+    _check_rate_limit(request, max_requests=30, scope="upload")
+
+
 ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
+# Non-standard but widely sent by browsers/clients for .jpg files.
+CONTENT_TYPE_ALIASES = {"image/jpg": "image/jpeg"}
 ALLOWED_IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+IMAGE_EXT_BY_TYPE = {"jpeg": ".jpg", "png": ".png", "webp": ".webp", "gif": ".gif"}
 MAX_FILE_SIZE = 5 * 1024 * 1024  # 5 MB
 
 
@@ -172,7 +226,14 @@ def register_user(user_in: UserCreate, request: Request, db: Session = Depends(g
         is_active=True,
     )
     db.add(new_user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A user with this email already exists"
+        )
     db.refresh(new_user)
     return new_user
 
@@ -242,11 +303,21 @@ def get_products(
     current_page = max(1, page or (skip // per_page + 1))
     products = query.order_by(Product.id.desc()).offset((current_page - 1) * per_page if page is not None else skip).limit(per_page).all()
     items = []
+    # One grouped query for all review stats on this page (was 2 queries/product).
+    stats_by_product: dict[int, tuple] = {}
+    if products:
+        for product_id_, avg_rating, review_count in (
+            db.query(Review.product_id, func.avg(Review.rating), func.count(Review.id))
+            .filter(Review.product_id.in_([p.id for p in products]))
+            .group_by(Review.product_id)
+            .all()
+        ):
+            stats_by_product[product_id_] = (avg_rating, review_count)
     for product in products:
         data = ProductResponse.model_validate(product).model_dump()
-        stats = db.query(func.avg(Review.rating), func.count(Review.id)).filter(Review.product_id == product.id).first()
-        data["average_rating"] = round(float(stats[0]), 1) if stats[0] is not None else None
-        data["review_count"] = stats[1]
+        avg_rating, review_count = stats_by_product.get(product.id, (None, 0))
+        data["average_rating"] = round(float(avg_rating), 1) if avg_rating is not None else None
+        data["review_count"] = review_count
         items.append(data)
     return {"items": items, "total": total, "page": current_page, "page_size": per_page, "pages": (total + per_page - 1) // per_page, "subcategories": subcategories}
 
@@ -323,13 +394,14 @@ def update_product(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
 
     update_values = updates.model_dump(exclude_unset=True)
-    requested_quantity = update_values.get("stock_quantity")
-    if requested_quantity is not None:
+    if update_values.get("stock_quantity") is not None:
         update_values["in_stock"] = update_values["stock_quantity"] > 0
-    elif "stock_quantity" in update_values:
-        update_values.pop("stock_quantity")
-    if requested_quantity is None and "in_stock" in update_values:
-        update_values["stock_quantity"] = max(product.stock_quantity, 1) if update_values["in_stock"] else 0
+    else:
+        update_values.pop("stock_quantity", None)
+        if "in_stock" in update_values:
+            update_values["stock_quantity"] = (
+                max(product.stock_quantity, 1) if update_values["in_stock"] else 0
+            )
     for field, value in update_values.items():
         setattr(product, field, value)
 
@@ -791,6 +863,19 @@ def admin_cancel_order(
     return {"order_number": order.order_number, "status": "cancelled"}
 
 
+def _remove_local_image(image_url: Optional[str]) -> None:
+    """Best-effort removal of a locally stored image (no-op for remote URLs)."""
+    if not image_url or not image_url.startswith("/uploads/"):
+        return
+    filename = os.path.basename(image_url)
+    if not filename:
+        return
+    try:
+        os.remove(os.path.join(UPLOAD_DIR, filename))
+    except OSError:
+        pass
+
+
 @router.delete("/products/{product_id}")
 def delete_product(
     product_id: int,
@@ -805,6 +890,7 @@ def delete_product(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
 
     product_name = product.name
+    _remove_local_image(product.image_url)
     db.delete(product)
     db.commit()
     return {"message": f"{product_name} deleted successfully"}
@@ -816,7 +902,7 @@ def upload_image(
     request: Request,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
-    _rl: None = Depends(rate_limited),
+    _rl: None = Depends(upload_rate_limited),
     auth: dict = Depends(verify_admin_access),
 ):
     """Upload a product image safely (Admin only)."""
@@ -824,8 +910,9 @@ def upload_image(
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
 
-    # Validate Content-Type
-    if file.content_type not in ALLOWED_IMAGE_TYPES:
+    # Validate Content-Type (accept the common image/jpg alias for image/jpeg)
+    content_type = CONTENT_TYPE_ALIASES.get(file.content_type or "", file.content_type)
+    if content_type not in ALLOWED_IMAGE_TYPES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Invalid content-type '{file.content_type}'. Allowed: {sorted(list(ALLOWED_IMAGE_TYPES))}"
@@ -868,19 +955,15 @@ def upload_image(
             detail=f"File content is not a valid image. Detected: {detected_type or 'unknown'}"
         )
 
-    # Sanitize and generate safe unique filename
-    safe_filename = _sanitize_filename(file.filename)
+    # Validate the client-supplied extension, but name the stored file after
+    # the *detected* type so a mismatched upload (e.g. JPEG bytes named .png)
+    # is not served back with the wrong extension/content-type.
+    _sanitize_filename(file.filename)
+    safe_filename = f"{uuid.uuid4().hex}{IMAGE_EXT_BY_TYPE[detected_type]}"
 
-    cloudinary_configured = bool(
-        os.getenv("CLOUDINARY_URL")
-        or (
-            os.getenv("CLOUDINARY_CLOUD_NAME")
-            and os.getenv("CLOUDINARY_API_KEY")
-            and os.getenv("CLOUDINARY_API_SECRET")
-        )
-    )
+    previous_image_url = product.image_url
 
-    if cloudinary_configured:
+    if _cloudinary_configured():
         public_id, _ = os.path.splitext(safe_filename)
         try:
             upload_result = cloudinary.uploader.upload(
@@ -891,10 +974,10 @@ def upload_image(
             )
             product.image_url = upload_result["secure_url"]
         except Exception as exc:
-            print(
-                f"Cloudinary upload failed: {str(exc)[:200]} | "
-                f"cloud_name={cloudinary.config().cloud_name!r}",
-                flush=True,
+            logger.warning(
+                "Cloudinary upload failed: %s | cloud_name=%r",
+                str(exc)[:200],
+                cloudinary.config().cloud_name,
             )
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
@@ -908,6 +991,7 @@ def upload_image(
         product.image_url = f"/uploads/{safe_filename}"
 
     db.commit()
+    _remove_local_image(previous_image_url if previous_image_url != product.image_url else None)
     db.refresh(product)
 
     return {

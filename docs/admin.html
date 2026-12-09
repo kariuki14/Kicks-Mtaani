@@ -532,7 +532,7 @@
     <input
       type="file"
       id="image-upload-input"
-      accept="image/jpeg,image/png,image/webp"
+      accept="image/jpeg,image/png,image/webp,image/gif"
       style="display: none"
       onchange="handleImageSelected(event)"
     />
@@ -541,12 +541,13 @@
     <div class="toast" id="toast"></div>
 
     <script>
-      const API_URL =
-        window.location.protocol === "file:"
-          ? "http://127.0.0.1:8001/api"
-          : window.location.protocol === "http:"
-            ? `http://${window.location.hostname}:8001/api`
-            : "https://kicks-mtaani-api.onrender.com/api";
+      const API_URL = (() => {
+        const { protocol, hostname, port, origin } = window.location;
+        if (protocol === "file:") return "http://127.0.0.1:8001/api";
+        if (port === "5500") return `http://${hostname}:8001/api`; // local dev static server
+        if (protocol === "http:") return `${origin}/api`; // Docker/nginx same-origin proxy
+        return "https://api.kicksmtaanike.live/api";
+      })();
 
       let loadedProducts = [];
       let pendingUploadProductId = null;
@@ -637,7 +638,7 @@
           tbody.innerHTML = loadedProducts
             .map((p) => {
               const imgTag = p.image_url
-  ? `<img src="${p.image_url.startsWith('http') ? '' : backendBase}${p.image_url}" class="product-thumb" alt="${escapeHtml(p.name)}" />`
+  ? `<img src="${p.image_url.startsWith('http') ? '' : backendBase + (p.image_url.startsWith('/') ? '' : '/')}${p.image_url}" class="product-thumb" alt="${escapeHtml(p.name)}" />`
   : `<span class="product-thumb" style="display:inline-flex; align-items:center; justify-content:center; font-size:10px; color:#666;">No Img</span>`;
 
               return `

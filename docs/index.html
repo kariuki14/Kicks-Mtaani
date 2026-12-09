@@ -490,15 +490,20 @@
     </a>
 
     <script>
-     const API_URL =
-      window.location.protocol === "file:"
-      ? "http://127.0.0.1:8001/api"
-      : window.location.protocol === "http:"
-       ? `http://${window.location.hostname}:8001/api`
-       : "https://api.kicksmtaanike.live/api";
+      const API_URL = (() => {
+        const { protocol, hostname, port, origin } = window.location;
+        if (protocol === "file:") return "http://127.0.0.1:8001/api";
+        if (port === "5500") return `http://${hostname}:8001/api`; // local dev static server
+        if (protocol === "http:") return `${origin}/api`; // Docker/nginx same-origin proxy
+        return "https://api.kicksmtaanike.live/api";
+      })();
 
       const BACKEND_BASE = API_URL.replace("/api", "");
-      const imgUrl = (u) => (u && u.startsWith("http") ? u : BACKEND_BASE + u);
+      const imgUrl = (u) => {
+        if (!u) return u;
+        if (u.startsWith("http")) return u;
+        return BACKEND_BASE + (u.startsWith("/") ? u : "/" + u);
+      };
       const WHATSAPP_NUMBER = "254704168486";
 
       let allLoadedProducts = [];

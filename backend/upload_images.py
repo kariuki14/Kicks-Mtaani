@@ -2,9 +2,9 @@ import os
 import requests
 from dotenv import load_dotenv
 
-load_dotenv()
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
-BASE_URL = os.getenv("BASE_URL", "http://127.0.0.1:8000/api")
+BASE_URL = os.getenv("BASE_URL", "http://127.0.0.1:8001/api")
 API_KEY = os.getenv("ADMIN_API_KEY")
 if not API_KEY:
     raise ValueError("ADMIN_API_KEY not set in .env file")
@@ -32,7 +32,8 @@ for item in products:
         res = requests.post(
             f"{BASE_URL}/products/{item['id']}/upload-image",
             headers={"X-API-Key": API_KEY},
-            files={"file": (item["image"], f, "image/jpeg")}
+            files={"file": (item["image"], f, "image/jpeg")},
+            timeout=60,
         )
 
     if res.ok:

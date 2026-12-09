@@ -19,6 +19,10 @@ services:
       - DATABASE_URL=postgresql://${DB_USER:-kicks_user}:${DB_PASSWORD}@db:5432/${DB_NAME:-kicks_mtaani}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY}
       - ADMIN_API_KEY=${ADMIN_API_KEY}
+      - CLOUDINARY_URL=${CLOUDINARY_URL:-}
+      - CLOUDINARY_CLOUD_NAME=${CLOUDINARY_CLOUD_NAME:-}
+      - CLOUDINARY_API_KEY=${CLOUDINARY_API_KEY:-}
+      - CLOUDINARY_API_SECRET=${CLOUDINARY_API_SECRET:-}
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost,http://127.0.0.1}
       - ENVIRONMENT=${ENVIRONMENT:-production}
     depends_on:

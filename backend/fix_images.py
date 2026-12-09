@@ -2,9 +2,9 @@ import os
 import requests
 from dotenv import load_dotenv
 
-load_dotenv()
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
-BASE_URL = os.getenv("BASE_URL")
+BASE_URL = os.getenv("BASE_URL", "http://127.0.0.1:8001/api")
 API_KEY = os.getenv("ADMIN_API_KEY")
 if not BASE_URL or not API_KEY:
     raise ValueError("Set BASE_URL and ADMIN_API_KEY first")

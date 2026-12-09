@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, EmailStr, ConfigDict
+from pydantic import BaseModel, Field, EmailStr, ConfigDict, field_validator
 from typing import Literal, Optional
 from decimal import Decimal
 from datetime import datetime
@@ -115,6 +115,15 @@ class UserCreate(UserBase):
         description="Password must be between 8 and 72 characters",
     )
     role: Optional[str] = Field("customer", pattern="^(customer|admin)$")
+
+    @field_validator("password")
+    @classmethod
+    def _password_within_bcrypt_byte_limit(cls, value: str) -> str:
+        # bcrypt truncates at 72 *bytes*; reject longer UTF-8 passwords here
+        # instead of silently hashing a truncated prefix.
+        if len(value.encode("utf-8")) > 72:
+            raise ValueError("Password must be at most 72 bytes when UTF-8 encoded")
+        return value
 
 
 class UserLogin(BaseModel):

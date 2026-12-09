@@ -2,9 +2,9 @@ import os
 import requests
 from dotenv import load_dotenv
 
-load_dotenv()
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
-BASE_URL = os.getenv("BASE_URL", "http://127.0.0.1:8000/api")
+BASE_URL = os.getenv("BASE_URL", "http://127.0.0.1:8001/api")
 API_KEY = os.getenv("ADMIN_API_KEY")
 if not API_KEY:
     raise ValueError("ADMIN_API_KEY not set in .env file")
@@ -64,7 +64,8 @@ for product in products:
     response = requests.post(
         f"{BASE_URL}/products",
         json=product,
-        headers={"X-API-Key": API_KEY}
+        headers={"X-API-Key": API_KEY},
+        timeout=30
     )
     if response.status_code in (200, 201):
         data = response.json()

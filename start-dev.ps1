@@ -8,9 +8,10 @@ $Py      = Join-Path $Backend "venv\Scripts\python.exe"
 Set-Location $Root
 docker compose --env-file backend\.env up -d db
 Write-Host "Waiting for the database to be healthy..."
+$dbId = (docker compose --env-file backend\.env ps -q db | Select-Object -First 1)
 do {
     Start-Sleep -Seconds 2
-    $status = docker inspect --format "{{.State.Health.Status}}" kicks-mtaani-db-1
+    $status = docker inspect --format "{{.State.Health.Status}}" $dbId
 } while ($status -ne "healthy")
 
 # 2. Free the ports
