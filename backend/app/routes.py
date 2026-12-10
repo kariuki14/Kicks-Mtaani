@@ -981,7 +981,7 @@ def upload_image(
             )
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Image upload to Cloudinary failed",
+                detail=f"Image upload to Cloudinary failed: {str(exc)[:200]}",
             ) from exc
     else:
         # Local fallback: save to disk
