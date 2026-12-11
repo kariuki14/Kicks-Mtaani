@@ -1,12 +1,13 @@
 import os
 import hmac
 import logging
+import time
 import bcrypt
 import jwt
 from jwt import PyJWTError
 from datetime import datetime, timedelta, timezone
 from typing import Optional
-from fastapi import Security, HTTPException, Depends, status
+from fastapi import Security, HTTPException, Depends, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from fastapi.security.api_key import APIKeyHeader
 from sqlalchemy.orm import Session
@@ -94,6 +95,55 @@ def decode_access_token(token: str) -> dict:
         )
 
 
+# ─── ADMIN AUTH FAILURE LOCKOUT ────────────────────────────────
+# In-memory per-IP lockout for repeated admin-auth failures. The public
+# admin page invites credential probing, so 10 failures within 10 minutes
+# blocks that IP for 15 minutes (on top of the generic rate limiter).
+# State is per-process and resets on restart — acceptable for the current
+# single-instance deployment; move to a shared store when scaling out.
+ADMIN_MAX_FAILURES = 10
+ADMIN_FAILURE_WINDOW_SECONDS = 600
+ADMIN_LOCKOUT_SECONDS = 900
+
+_admin_failures: dict[str, list[float]] = {}
+_admin_lockouts: dict[str, float] = {}
+
+
+def _reset_admin_lockout_state() -> None:
+    _admin_failures.clear()
+    _admin_lockouts.clear()
+
+
+def _check_admin_lockout(ip: str) -> None:
+    now = time.time()
+    locked_until = _admin_lockouts.get(ip)
+    if locked_until and now < locked_until:
+        remaining = int(locked_until - now)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many failed admin attempts. Try again in {remaining} seconds.",
+            headers={"Retry-After": str(remaining)},
+        )
+    failures = [t for t in _admin_failures.get(ip, []) if now - t < ADMIN_FAILURE_WINDOW_SECONDS]
+    if failures:
+        _admin_failures[ip] = failures
+    else:
+        _admin_failures.pop(ip, None)
+
+
+def _record_admin_failure(ip: str) -> None:
+    now = time.time()
+    _check_admin_lockout(ip)  # prune expired timestamps first
+    failures = _admin_failures.setdefault(ip, [])
+    failures.append(now)
+    if len(failures) >= ADMIN_MAX_FAILURES:
+        _admin_lockouts[ip] = now + ADMIN_LOCKOUT_SECONDS
+        _admin_failures.pop(ip, None)
+        logger.warning(
+            "Admin auth lockout engaged for %s after %d failures", ip, ADMIN_MAX_FAILURES
+        )
+
+
 # ─── AUTHENTICATION DEPENDENCIES ─────────────────────────────────
 def get_current_user(
     token: Optional[str] = Depends(oauth2_scheme),
@@ -145,6 +195,7 @@ def verify_api_key(api_key: Optional[str] = Security(api_key_header)) -> str:
 
 
 def verify_admin_access(
+    request: Request,
     api_key: Optional[str] = Security(api_key_header),
     token: Optional[str] = Depends(oauth2_scheme),
     db: Session = Depends(get_db)
@@ -153,8 +204,12 @@ def verify_admin_access(
     Unified admin verification: accepts EITHER a valid Admin API Key OR an Admin JWT Bearer Token.
     The database is the only source of truth for the role, never the token's own claim.
     """
+    client_ip = request.client.host if request.client else "unknown"
+    _check_admin_lockout(client_ip)
+
     # 1. Try API Key
     if _keys_match(api_key, ADMIN_API_KEY):
+        _admin_failures.pop(client_ip, None)
         return {"auth_type": "api_key", "role": "admin"}
 
     # 2. Try Bearer JWT
@@ -165,11 +220,13 @@ def verify_admin_access(
             if email:
                 user = db.query(User).filter(User.email == email).first()
                 if user and user.is_active and user.role == "admin":
+                    _admin_failures.pop(client_ip, None)
                     return {"auth_type": "jwt", "user_id": user.id, "email": user.email, "role": "admin"}
         except HTTPException:
             pass
 
     # Neither passed
+    _record_admin_failure(client_ip)
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Admin authorization required (Provide valid X-API-Key or Admin Bearer Token)",

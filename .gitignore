@@ -1,6 +1,7 @@
 # Database
 *.db
 kicks_mtaani.db
+backend/backups/
 
 # Dependencies
 venv/

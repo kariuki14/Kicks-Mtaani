@@ -120,6 +120,24 @@ def health_readiness(db: Session = Depends(get_db)):
     return _database_readiness(db)
 
 
+@router.get("/health/details")
+def health_details(db: Session = Depends(get_db)):
+    """Monitor-friendly summary (booleans only, no secrets) for uptime checks."""
+    try:
+        _database_readiness(db)
+        database_ok = True
+    except HTTPException:
+        database_ok = False
+    details = {
+        "status": "ok" if database_ok else "degraded",
+        "database": "ok" if database_ok else "down",
+        "cloudinary_configured": _cloudinary_configured(),
+    }
+    if not database_ok:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=details)
+    return details
+
+
 def _database_readiness(db: Session) -> dict:
     try:
         db.execute(text("SELECT 1"))

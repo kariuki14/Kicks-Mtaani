@@ -564,7 +564,7 @@
       }
 
       function getAuthHeaders() {
-        const secret = localStorage.getItem("kicks_admin_secret");
+        const secret = sessionStorage.getItem("kicks_admin_secret");
         if (!secret) return {};
         if (secret.startsWith("ey")) {
           return { Authorization: `Bearer ${secret}` };
@@ -573,7 +573,7 @@
       }
 
       function updateAuthStatus() {
-        const secret = localStorage.getItem("kicks_admin_secret");
+        const secret = sessionStorage.getItem("kicks_admin_secret");
         const badge = document.getElementById("auth-status-badge");
         const input = document.getElementById("auth-secret-input");
         if (secret) {
@@ -594,7 +594,7 @@
           showToast("Please enter a valid API Key or JWT token", "error");
           return;
         }
-        localStorage.setItem("kicks_admin_secret", secret);
+        sessionStorage.setItem("kicks_admin_secret", secret);
         updateAuthStatus();
         loadOrders();
         loadDashboard();
@@ -603,7 +603,7 @@
       }
 
       function clearAuthSecret() {
-        localStorage.removeItem("kicks_admin_secret");
+        sessionStorage.removeItem("kicks_admin_secret");
         document.getElementById("auth-secret-input").value = "";
         updateAuthStatus();
         loadOrders();
