@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /admin.html
+Disallow: /account.html
+
+Sitemap: https://kicksmtaanike.live/sitemap.xml
