@@ -370,6 +370,22 @@
       </div>
     </div>
 
+    <!-- WEBAUTHN CREDENTIALS MANAGEMENT (ADMIN PASSKEYS) -->
+    <div class="webauthn-section" id="webauthn-section" style="display: none;">
+      <h2>Passkey Credentials (Device-Bound Hardware Keys)</h2>
+      <p class="webauthn-hint">
+        Enroll two device-bound hardware keys (Primary + Backup). Only FIDO2-certified keys with approved AAGUIDs are accepted.
+        <a href="https://fidoalliance.org/certification/" target="_blank" rel="noopener">View approved authenticators</a>.
+      </p>
+      <div class="credentials-list" id="credentials-list">
+        <p class="muted">Loading credentials…</p>
+      </div>
+      <div class="webauthn-actions">
+        <button class="btn btn-primary" id="btn-enroll-credential" onclick="startEnrollment()">Enroll New Passkey</button>
+        <button class="btn btn-secondary" id="btn-refresh-credentials" onclick="loadCredentials()">Refresh</button>
+      </div>
+    </div>
+
     <!-- ADD PRODUCT FORM -->
     <div class="form-section">
       <h2>Add New Product</h2>
@@ -1042,7 +1058,136 @@
         }
       }
 
-      function showToast(message, type = "success") {
+      // ─── WEBAUTHN / PASSKEY CREDENTIAL MANAGEMENT ──────────────────
+  async function loadCredentials() {
+    const secret = sessionStorage.getItem("kicks_admin_secret");
+    if (!secret) {
+      document.getElementById("credentials-list").innerHTML = '<p class="muted">Enter admin credentials to view passkeys.</p>';
+      return;
+    }
+    const headers = getAuthHeaders();
+    try {
+      const res = await fetch(`${API_URL}/admin/webauthn/credentials`, { headers });
+      if (res.status === 401) {
+        document.getElementById("credentials-list").innerHTML = '<p class="muted">Session expired. Re-enter credentials.</p>';
+        return;
+      }
+      if (!res.ok) throw new Error(`Server returned ${res.status}`);
+      const creds = await res.json();
+      renderCredentials(creds);
+    } catch (err) {
+      document.getElementById("credentials-list").innerHTML = `<p class="muted error">Failed to load credentials: ${err.message}</p>`;
+    }
+  }
+
+  function renderCredentials(creds) {
+    const container = document.getElementById("credentials-list");
+    if (!creds.length) {
+      container.innerHTML = '<p class="muted">No passkeys enrolled yet. Click "Enroll New Passkey" to add one.</p>';
+      return;
+    }
+    container.innerHTML = creds.map(c => `
+      <div class="credential-card" data-id="${c.id}">
+        <div class="cred-info">
+          <strong>${escapeHtml(c.label)}</strong>
+          <span class="cred-meta">
+            AAGUID: ${c.aaguid || "unknown"} •
+            Created: ${new Date(c.created_at).toLocaleString()} •
+            Last used: ${c.last_used_at ? new Date(c.last_used_at).toLocaleString() : "never"} •
+            Sign count: ${c.sign_count}
+          </span>
+        </div>
+        <div class="cred-actions">
+          <button class="btn btn-danger btn-sm" onclick="deleteCredential(${c.id})">Remove</button>
+        </div>
+      </div>
+    `).join("");
+  }
+
+  async function startEnrollment() {
+    const secret = sessionStorage.getItem("kicks_admin_secret");
+    if (!secret) {
+      showToast("Please enter admin credentials first", "error");
+      return;
+    }
+    const headers = getAuthHeaders();
+    try {
+      const btn = document.getElementById("btn-enroll-credential");
+      btn.disabled = true;
+      btn.textContent = "Enrolling…";
+
+      // 1. Get registration options
+      const optsRes = await fetch(`${API_URL}/admin/webauthn/register/options`, {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+      });
+      if (!optsRes.ok) throw new Error(`Failed to get options: ${optsRes.status}`);
+      const options = await optsRes.json();
+
+      // 2. Call navigator.credentials.create()
+      const credential = await navigator.credentials.create({ publicKey: options });
+
+      // 3. Send verification
+      const credData = {
+        id: credential.id,
+        rawId: base64urlEncode(credential.rawId),
+        response: {
+          clientDataJSON: base64urlEncode(credential.response.clientDataJSON),
+          attestationObject: base64urlEncode(credential.response.attestationObject),
+          transports: credential.response.transports || [],
+        },
+        type: credential.type,
+      };
+
+      const verifyRes = await fetch(`${API_URL}/admin/webauthn/register/verify`, {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify(credData),
+      });
+      if (!verifyRes.ok) {
+        const err = await verifyRes.json();
+        throw new Error(err.detail || "Registration failed");
+      }
+      const result = await verifyRes.json();
+      showToast(`Passkey enrolled as ${result.label}`);
+      loadCredentials();
+    } catch (err) {
+      showToast(`Enrollment failed: ${err.message}`, "error");
+    } finally {
+      const btn = document.getElementById("btn-enroll-credential");
+      btn.disabled = false;
+      btn.textContent = "Enroll New Passkey";
+    }
+  }
+
+  async function deleteCredential(id) {
+    if (!confirm("Remove this passkey? You must keep at least 2 passkeys per admin.")) return;
+    const headers = getAuthHeaders();
+    try {
+      const res = await fetch(`${API_URL}/admin/webauthn/credentials/${id}`, {
+        method: "DELETE",
+        headers,
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.detail || "Delete failed");
+      }
+      showToast("Passkey removed");
+      loadCredentials();
+    } catch (err) {
+      showToast(`Delete failed: ${err.message}`, "error");
+    }
+  }
+
+  // Base64URL encoding helper
+  function base64urlEncode(buffer) {
+    return btoa(String.fromCharCode(...new Uint8Array(buffer)))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=/g, "");
+  }
+
+  function showToast(message, type = "success") {
         const toast = document.getElementById("toast");
         toast.textContent = message;
         toast.style.background = "#000000";
@@ -1059,6 +1204,10 @@
       loadOrders();
       loadDashboard();
       loadReviews();
+      if (sessionStorage.getItem("kicks_admin_secret")) {
+        loadCredentials();
+        document.getElementById("webauthn-section").style.display = "block";
+      }
     </script>
   </body>
 </html>

@@ -1,4 +1,6 @@
-"""Create (or promote) an admin user who can log in with email + password.
+#!/usr/bin/env python3
+"""
+Create or promote an admin user who can log in with email + password.
 
 Admins created here authenticate via POST /api/auth/login and receive a
 24-hour JWT that the admin endpoints accept — preferable to sharing the
