@@ -1,0 +1,17 @@
+name: Uptime check
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: API health (database + config)
+        run: curl -fsS --max-time 30 https://api.kicksmtaanike.live/api/health/details
+      - name: Storefront robots.txt
+        run: curl -fsS --max-time 30 https://kicksmtaanike.live/robots.txt > /dev/null
+      - name: Products API responds
+        run: curl -fsS --max-time 30 "https://api.kicksmtaanike.live/api/products?page_size=1" > /dev/null
