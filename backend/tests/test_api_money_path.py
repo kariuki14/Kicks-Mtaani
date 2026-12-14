@@ -20,7 +20,15 @@ _TMPDIR = tempfile.mkdtemp()
 os.environ["DATABASE_URL"] = f"sqlite:///{Path(_TMPDIR) / 'test.db'}"
 os.environ.setdefault("JWT_SECRET_KEY", "t" * 64)
 os.environ["ADMIN_API_KEY"] = "test-admin-key-" + "k" * 40
-for _key in ("CLOUDINARY_URL", "CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "CLOUDINARY_API_SECRET"):
+for _key in (
+    "CLOUDINARY_URL",
+    "CLOUDINARY_CLOUD_NAME",
+    "CLOUDINARY_API_KEY",
+    "CLOUDINARY_API_SECRET",
+    "CLERK_PUBLISHABLE_KEY",
+    "CLERK_SECRET_KEY",
+    "CLERK_WEBHOOK_SECRET",
+):
     # Empty strings (not removal): load_dotenv() during app import must not
     # re-add real credentials from backend/.env into the test process.
     os.environ[_key] = ""

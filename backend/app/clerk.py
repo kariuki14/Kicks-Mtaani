@@ -29,8 +29,18 @@ CLERK_WEBHOOK_SECRET = os.getenv("CLERK_WEBHOOK_SECRET", "").strip()
 if not CLERK_SECRET_KEY:
     logger.warning("CLERK_SECRET_KEY not set — Clerk authentication will not work")
 
-# Initialize Clerk client
-clerk_client = ClerkClient(CLERK_SECRET_KEY) if CLERK_SECRET_KEY else None
+# Initialize Clerk client lazily to avoid event loop issues at import time
+_clerk_client = None
+
+def get_clerk_client():
+    global _clerk_client
+    if _clerk_client is None and CLERK_SECRET_KEY:
+        _clerk_client = ClerkClient(CLERK_SECRET_KEY)
+    return _clerk_client
+
+
+# For backward compatibility
+clerk_client = None
 
 
 # ── Current User Dependency ────────────────────────────────────────
@@ -60,7 +70,13 @@ def get_current_user_clerk(
 
     try:
         # Verify the session token by fetching the session from Clerk
-        session = clerk_client.session.get(token)
+        client = get_clerk_client()
+        if not client:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Clerk not configured on server"
+            )
+        session = client.session.get(token)
         if not session:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -88,7 +104,13 @@ def get_current_user_clerk(
     if not user:
         # Fetch full user details from Clerk
         try:
-            clerk_user = clerk_client.users.get(user_id=clerk_user_id)
+            client = get_clerk_client()
+            if not client:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Clerk not configured on server"
+                )
+            clerk_user = client.users.get(user_id=clerk_user_id)
         except ClerkError as e:
             logger.error("Failed to fetch Clerk user %s: %s", clerk_user_id, e)
             raise HTTPException(status_code=404, detail="User not found in Clerk")
@@ -111,11 +133,13 @@ def get_current_user_clerk(
     else:
         # Sync email if changed
         try:
-            clerk_user = clerk_client.users.get(user_id=clerk_user_id)
-            email = clerk_user.email_addresses[0].email_address if clerk_user.email_addresses else None
-            if email and user.email != email:
-                user.email = email
-                db.commit()
+            client = get_clerk_client()
+            if client:
+                clerk_user = client.users.get(user_id=clerk_user_id)
+                email = clerk_user.email_addresses[0].email_address if clerk_user.email_addresses else None
+                if email and user.email != email:
+                    user.email = email
+                    db.commit()
         except ClerkError:
             pass  # Non-blocking sync
 
@@ -159,7 +183,7 @@ async def handle_clerk_webhook(
 ) -> dict:
     """
     Handle Clerk webhooks for user lifecycle events.
-    Verify signature using CLERK_WEBHOOK_SECRET.
+    Verify signature using CLERK_WEBHOOK_SECRET via svix.
     Events handled: user.created, user.updated, user.deleted
     """
     if not CLERK_WEBHOOK_SECRET:
@@ -173,8 +197,21 @@ async def handle_clerk_webhook(
     svix_timestamp = request.headers.get("svix-timestamp")
     svix_signature = request.headers.get("svix-signature")
 
-    # TODO: Implement signature verification using svix-python
-    # For now, process without verification (add in production)
+    if not (svix_id and svix_timestamp and svix_signature):
+        raise HTTPException(status_code=400, detail="Missing svix headers")
+
+    # Verify signature using svix
+    try:
+        from svix import Webhook
+        wh = Webhook(CLERK_WEBHOOK_SECRET)
+        wh.verify(body, {
+            "svix-id": svix_id,
+            "svix-timestamp": svix_timestamp,
+            "svix-signature": svix_signature,
+        })
+    except Exception as e:
+        logger.warning("Clerk webhook signature verification failed: %s", e)
+        raise HTTPException(status_code=400, detail="Invalid webhook signature")
 
     import json
     payload = json.loads(body)
@@ -234,10 +271,11 @@ def _sync_user_deleted(data: dict, db: Session):
 # ── Helper: Get Clerk User by Email (for admin scripts) ────────────
 def get_clerk_user_by_email(email: str) -> Optional[dict]:
     """Fetch Clerk user by email (admin utility)."""
-    if not clerk_client:
+    client = get_clerk_client()
+    if not client:
         return None
     try:
-        users = clerk_client.users.get_user_list(email_address=[email])
+        users = client.users.get_user_list(email_address=[email])
         return users[0] if users else None
     except ClerkError:
         return None

@@ -60,7 +60,7 @@ from app.clerk import (
     get_current_user_clerk,
     verify_admin_clerk,
     handle_clerk_webhook,
-    clerk_client,
+    get_clerk_client,
     ClerkError,
 )
 from app.email import get_email_backend
@@ -87,12 +87,13 @@ def verify_admin_dual(
     _check_admin_lockout(client_ip)
 
     # 1. Try Clerk JWT first (for admin UI)
-    if clerk_client:
+    client = get_clerk_client()
+    if client:
         auth_header = request.headers.get("Authorization", "")
         if auth_header.startswith("Bearer "):
             token = auth_header[7:]
             try:
-                session = clerk_client.session.get(token)
+                session = client.session.get(token)
                 if session and session.user_id:
                     clerk_user_id = session.user_id
                     user = db.query(User).filter(User.clerk_user_id == clerk_user_id).first()
@@ -1209,6 +1210,16 @@ def verify_magic_link(
     access_token = create_access_token(data={"sub": user.email, "role": user.role, "user_id": user.id})
     logger.info("Magic link verified for %s (user_id=%d)", email, user.id)
     return Token(access_token=access_token, token_type="bearer", role=user.role, email=user.email)
+
+
+# ─── CLERK WEBHOOK ──────────────────────────────────────────────────
+@router.post("/webhooks/clerk")
+async def clerk_webhook(
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Handle Clerk webhooks for user lifecycle events."""
+    return await handle_clerk_webhook(request, db)
 
 
 # ─── WEBAUTHN / PASSKEY ENDPOINTS (ADMINS) ─────────────────────────
