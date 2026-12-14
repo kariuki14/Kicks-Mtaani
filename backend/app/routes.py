@@ -9,7 +9,7 @@ import hmac
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 from urllib.parse import urlparse, unquote
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request, status
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request, status, Security
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy import func, text
@@ -46,14 +46,87 @@ from app.auth import (
     verify_password,
     create_access_token,
     get_current_user,
-    verify_admin_access,
     _reset_admin_lockout_state,
+    api_key_header,
+    oauth2_scheme,
+    ADMIN_API_KEY,
+    _keys_match,
+    decode_access_token,
+    _admin_failures,
+    _check_admin_lockout,
+    _record_admin_failure,
+)
+from app.clerk import (
+    get_current_user_clerk,
+    verify_admin_clerk,
+    handle_clerk_webhook,
+    clerk_client,
+    ClerkError,
 )
 from app.email import get_email_backend
 
 router = APIRouter()
 MAX_OPEN_UNPAID_ORDERS = 3
 logger = logging.getLogger(__name__)
+
+
+# ─── ADMIN AUTH DEPENDENCY (SUPPORTS BOTH CLERK AND X-API-KEY) ──────
+def verify_admin_dual(
+    request: Request,
+    api_key: Optional[str] = Security(api_key_header),
+    token: Optional[str] = Depends(oauth2_scheme),
+    db: Session = Depends(get_db),
+) -> dict:
+    """
+    Unified admin verification: accepts EITHER:
+    1. Clerk JWT Bearer Token (for admin UI)
+    2. X-API-Key header (for scripts, tests, legacy)
+    3. Legacy JWT Bearer Token with admin role
+    """
+    client_ip = request.client.host if request.client else "unknown"
+    _check_admin_lockout(client_ip)
+
+    # 1. Try Clerk JWT first (for admin UI)
+    if clerk_client:
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.startswith("Bearer "):
+            token = auth_header[7:]
+            try:
+                session = clerk_client.session.get(token)
+                if session and session.user_id:
+                    clerk_user_id = session.user_id
+                    user = db.query(User).filter(User.clerk_user_id == clerk_user_id).first()
+                    if user and user.is_active and user.role == "admin":
+                        _admin_failures.pop(client_ip, None)
+                        return {"auth_type": "clerk", "user_id": user.id, "email": user.email, "role": "admin", "clerk_user_id": clerk_user_id}
+            except ClerkError:
+                pass  # Fall through to other auth methods
+
+    # 2. Try API Key
+    if _keys_match(api_key, ADMIN_API_KEY):
+        _admin_failures.pop(client_ip, None)
+        return {"auth_type": "api_key", "role": "admin"}
+
+    # 3. Try legacy JWT
+    if token:
+        try:
+            payload = decode_access_token(token)
+            email: Optional[str] = payload.get("sub")
+            if email:
+                user = db.query(User).filter(User.email == email).first()
+                if user and user.is_active and user.role == "admin":
+                    _admin_failures.pop(client_ip, None)
+                    return {"auth_type": "jwt", "user_id": user.id, "email": user.email, "role": "admin"}
+        except HTTPException:
+            pass
+
+    # All methods failed
+    _record_admin_failure(client_ip)
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Admin authorization required (Provide valid X-API-Key, Clerk Bearer Token, or Admin JWT)",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
 
 
 # ─── Cloudinary Configuration ────────────────────────────────────
@@ -396,7 +469,7 @@ def create_product(
     request: Request,
     db: Session = Depends(get_db),
     _rl: None = Depends(rate_limited),
-    auth: dict = Depends(verify_admin_access),
+    auth: dict = Depends(verify_admin_dual),
 ):
     """Add a new product (Admin only: requires Admin API Key or Admin JWT)."""
     values = product.model_dump()
@@ -419,7 +492,7 @@ def update_product(
     request: Request,
     db: Session = Depends(get_db),
     _rl: None = Depends(rate_limited),
-    auth: dict = Depends(verify_admin_access),
+    auth: dict = Depends(verify_admin_dual),
 ):
     """Update a product (Admin only: requires Admin API Key or Admin JWT)."""
     product = db.query(Product).filter(Product.id == product_id).first()
@@ -638,7 +711,7 @@ def list_admin_orders(
     order_status: Optional[str] = None,
     db: Session = Depends(get_db),
     _rl: None = Depends(rate_limited),
-    auth: dict = Depends(verify_admin_access),
+    auth: dict = Depends(verify_admin_dual),
 ):
     query = db.query(Order).options(selectinload(Order.items), selectinload(Order.customer)).order_by(Order.created_at.desc())
     if order_status:
@@ -653,7 +726,7 @@ def get_admin_summary(
     request: Request,
     db: Session = Depends(get_db),
     _rl: None = Depends(rate_limited),
-    auth: dict = Depends(verify_admin_access),
+    auth: dict = Depends(verify_admin_dual),
 ):
     return {
         "pending_payment": db.query(func.count(Order.id)).filter(Order.status == "pending").scalar() or 0,
@@ -670,7 +743,7 @@ def list_admin_reviews(
     request: Request,
     db: Session = Depends(get_db),
     _rl: None = Depends(rate_limited),
-    auth: dict = Depends(verify_admin_access),
+    auth: dict = Depends(verify_admin_dual),
 ):
     reviews = (
         db.query(Review)
@@ -699,7 +772,7 @@ def delete_admin_review(
     request: Request,
     db: Session = Depends(get_db),
     _rl: None = Depends(rate_limited),
-    auth: dict = Depends(verify_admin_access),
+    auth: dict = Depends(verify_admin_dual),
 ):
     review = db.query(Review).filter(Review.id == review_id).first()
     if not review:
@@ -716,7 +789,7 @@ def confirm_manual_payment(
     request: Request,
     db: Session = Depends(get_db),
     _rl: None = Depends(rate_limited),
-    auth: dict = Depends(verify_admin_access),
+    auth: dict = Depends(verify_admin_dual),
 ):
     # Do not accept a late manual payment after the order's stock was released.
     expire_unpaid_orders(db, commit=False)
@@ -751,7 +824,7 @@ def resolve_late_payment(
     request: Request,
     db: Session = Depends(get_db),
     _rl: None = Depends(rate_limited),
-    auth: dict = Depends(verify_admin_access),
+    auth: dict = Depends(verify_admin_dual),
 ):
     """Record a late M-Pesa payment and either re-reserve or refund it."""
     expire_unpaid_orders(db, commit=False)
@@ -833,7 +906,7 @@ def mark_late_payment_refunded(
     request: Request,
     db: Session = Depends(get_db),
     _rl: None = Depends(rate_limited),
-    auth: dict = Depends(verify_admin_access),
+    auth: dict = Depends(verify_admin_dual),
 ):
     order = db.query(Order).filter(Order.id == order_id).with_for_update().first()
     if not order:
@@ -851,7 +924,7 @@ def fulfill_order(
     request: Request,
     db: Session = Depends(get_db),
     _rl: None = Depends(rate_limited),
-    auth: dict = Depends(verify_admin_access),
+    auth: dict = Depends(verify_admin_dual),
 ):
     order = db.query(Order).filter(Order.id == order_id).with_for_update().first()
     if not order:
@@ -869,7 +942,7 @@ def admin_cancel_order(
     request: Request,
     db: Session = Depends(get_db),
     _rl: None = Depends(rate_limited),
-    auth: dict = Depends(verify_admin_access),
+    auth: dict = Depends(verify_admin_dual),
 ):
     order = (
         db.query(Order)
@@ -915,7 +988,7 @@ def delete_product(
     request: Request,
     db: Session = Depends(get_db),
     _rl: None = Depends(rate_limited),
-    auth: dict = Depends(verify_admin_access),
+    auth: dict = Depends(verify_admin_dual),
 ):
     """Delete a product (Admin only: requires Admin API Key or Admin JWT)."""
     product = db.query(Product).filter(Product.id == product_id).first()
@@ -936,7 +1009,7 @@ def upload_image(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     _rl: None = Depends(upload_rate_limited),
-    auth: dict = Depends(verify_admin_access),
+    auth: dict = Depends(verify_admin_dual),
 ):
     """Upload a product image safely (Admin only)."""
     product = db.query(Product).filter(Product.id == product_id).first()
@@ -1233,7 +1306,7 @@ from webauthn.helpers.exceptions import InvalidRegistrationResponse, InvalidAuth
 def webauthn_register_options(
     request: Request,
     db: Session = Depends(get_db),
-    auth: dict = Depends(verify_admin_access),
+    auth: dict = Depends(verify_admin_dual),
 ):
     """Generate WebAuthn registration options for a new admin passkey.
     Requires existing admin session (bootstrap via create_admin.py / API key)."""
@@ -1289,7 +1362,7 @@ def webauthn_register_verify(
     credential: dict,
     request: Request,
     db: Session = Depends(get_db),
-    auth: dict = Depends(verify_admin_access),
+    auth: dict = Depends(verify_admin_dual),
 ):
     """Verify WebAuthn registration response and store the credential."""
     _verify_origin(request.headers.get("origin", ""))
@@ -1460,7 +1533,7 @@ def webauthn_auth_verify(
 def webauthn_step_up_options(
     request: Request,
     db: Session = Depends(get_db),
-    auth: dict = Depends(verify_admin_access),
+    auth: dict = Depends(verify_admin_dual),
 ):
     """Generate step-up authentication options for sensitive admin actions."""
     _verify_origin(request.headers.get("origin", ""))
@@ -1491,7 +1564,7 @@ def admin_session_step_up(
     credential: dict,
     request: Request,
     db: Session = Depends(get_db),
-    auth: dict = Depends(verify_admin_access),
+    auth: dict = Depends(verify_admin_dual),
 ):
     """Verify step-up assertion and refresh passkey_verified_at on session."""
     _verify_origin(request.headers.get("origin", ""))
@@ -1552,7 +1625,7 @@ def admin_session_step_up(
 def admin_session_revoke(
     request: Request,
     db: Session = Depends(get_db),
-    auth: dict = Depends(verify_admin_access),
+    auth: dict = Depends(verify_admin_dual),
 ):
     """Revoke current admin session (logout)."""
     session_token = request.cookies.get("km_admin")
@@ -1568,61 +1641,10 @@ def admin_session_revoke(
     return response
 
 
-# ─── ADMIN SESSION DEPENDENCY (COOKIE-BASED) ───────────────────────
-def get_admin_session(
-    request: Request,
-    db: Session = Depends(get_db),
-) -> AdminSession:
-    """Validate admin session cookie, enforce pinning/idle/absolute expiry."""
-    session_token = request.cookies.get("km_admin")
-    if not session_token:
-        raise HTTPException(status_code=401, detail="Admin session required")
-
-    token_hash = _sha256_hex(session_token.encode())
-    session = db.query(AdminSession).filter(
-        AdminSession.token_hash == token_hash,
-        AdminSession.revoked_at.is_(None),
-    ).first()
-    if not session:
-        raise HTTPException(status_code=401, detail="Invalid or revoked session")
-
-    now = datetime.now(timezone.utc)
-    if session.expires_at <= now:
-        raise HTTPException(status_code=401, detail="Session expired")
-
-    idle_limit = session.last_seen_at + timedelta(minutes=ADMIN_SESSION_IDLE_MINUTES)
-    if idle_limit <= now:
-        raise HTTPException(status_code=401, detail="Session idle timeout")
-
-    # Pinning: UA must match
-    ua = request.headers.get("user-agent", "")
-    ua_hash = _sha256_hex(ua.encode()) if ua else ""
-    if session.ua_hash != ua_hash:
-        session.revoked_at = now
-        db.commit()
-        raise HTTPException(status_code=401, detail="Session invalidated (device change detected)")
-
-    # IP roam detection: same /16 allowed, cross-/16 requires step-up
-    ip = request.client.host if request.client else "unknown"
-    if session.ip_address != ip:
-        try:
-            from ipaddress import ip_address, ip_network
-            if ip_address(session.ip_address) not in ip_network(f"{ip}/16", strict=False):
-                # Cross-/16: force step-up for sensitive actions (passkey_verified_at will be old)
-                pass
-        except Exception:
-            pass
-
-    # Update last_seen
-    session.last_seen_at = now
-    db.commit()
-    return session
-
-
-# ─── ADMIN PROTECTED ENDPOINTS (SESSION-BASED) ─────────────────────
+# ─── ADMIN PROTECTED ENDPOINTS (DUAL AUTH) ───────────────────────────
 @router.get("/admin/summary")
 def get_admin_summary(
-    session: AdminSession = Depends(get_admin_session),
+    auth: dict = Depends(verify_admin_dual),
     db: Session = Depends(get_db),
 ):
     return {
@@ -1637,7 +1659,7 @@ def get_admin_summary(
 
 @router.get("/admin/orders")
 def list_admin_orders(
-    session: AdminSession = Depends(get_admin_session),
+    auth: dict = Depends(verify_admin_dual),
     order_status: Optional[str] = None,
     db: Session = Depends(get_db),
 ):
@@ -1651,12 +1673,12 @@ def list_admin_orders(
 
 @router.get("/admin/webauthn/credentials")
 def list_webauthn_credentials(
-    session: AdminSession = Depends(get_admin_session),
+    auth: dict = Depends(verify_admin_dual),
     db: Session = Depends(get_db),
 ):
     """List all passkey credentials for the current admin."""
     creds = db.query(WebAuthnCredential).filter(
-        WebAuthnCredential.user_id == session.user_id
+        WebAuthnCredential.user_id == auth["user_id"]
     ).order_by(WebAuthnCredential.created_at.desc()).all()
     return [
         {
@@ -1676,19 +1698,19 @@ def list_webauthn_credentials(
 @router.delete("/admin/webauthn/credentials/{cred_id}")
 def delete_webauthn_credential(
     cred_id: int,
-    session: AdminSession = Depends(get_admin_session),
+    auth: dict = Depends(verify_admin_dual),
     db: Session = Depends(get_db),
 ):
     """Delete a passkey credential. Enforces minimum 2 credentials per admin."""
     cred = db.query(WebAuthnCredential).filter(
         WebAuthnCredential.id == cred_id,
-        WebAuthnCredential.user_id == session.user_id,
+        WebAuthnCredential.user_id == auth["user_id"],
     ).first()
     if not cred:
         raise HTTPException(status_code=404, detail="Credential not found")
 
     remaining = db.query(WebAuthnCredential).filter(
-        WebAuthnCredential.user_id == session.user_id
+        WebAuthnCredential.user_id == auth["user_id"]
     ).count()
     if remaining <= 2:
         raise HTTPException(status_code=409, detail="Minimum 2 passkeys required per admin. Enroll a replacement first.")

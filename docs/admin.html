@@ -4,14 +4,17 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="robots" content="noindex, nofollow" />
+    <meta name="clerk-publishable-key" content="pk_test_REPLACE_WITH_YOUR_CLERK_PUBLISHABLE_KEY" />
     <title>Kicks Mtaani Admin</title>
+    <!-- Clerk SDK -->
+    <script src="https://cdn.jsdelivr.net/npm/@clerk/clerk-js@latest/dist/clerk.browser.js"></script>
     <style>
-      /* ══════════════════════════════════════════════════════════════════
+      /* ═══════════════════════════════════════════════════════════════════════
        60-30-10 COLOR PALETTE:
        • 60% Dominant (Canvas / Whites): #ffffff & #f8f9fa
        • 30% Secondary (Structure / Blacks): #0a0a0a & #121212
        • 10% Accent (Energy / Black): #18181b
-       ══════════════════════════════════════════════════════════════════ */
+       ═══════════════════════════════════════════════════════════════════════ */
       :root {
         --bg-canvas: #f6f7f9;
         --bg-surface: #ffffff;
@@ -349,25 +352,14 @@
       </div>
     </header>
 
-    <!-- AUTHENTICATION STATUS & KEY INPUT -->
+    <!-- CLERK AUTHENTICATION -->
     <div class="auth-bar">
       <div class="auth-status" id="auth-status-indicator">
         <span>Status:</span>
-        <span class="badge badge-red" id="auth-status-badge">Key Required</span>
+        <span class="badge badge-red" id="auth-status-badge">Sign in required</span>
       </div>
-      <div class="auth-input-group">
-        <input
-          type="password"
-          id="auth-secret-input"
-          placeholder="Enter Admin API Key or JWT Token..."
-        />
-        <button class="btn btn-primary" onclick="saveAuthSecret()">
-          Save Secret
-        </button>
-        <button class="btn btn-secondary" onclick="clearAuthSecret()">
-          Clear
-        </button>
-      </div>
+      <!-- Clerk SignIn/UserButton will render here -->
+      <div id="clerk-auth-container"></div>
     </div>
 
     <!-- WEBAUTHN CREDENTIALS MANAGEMENT (ADMIN PASSKEYS) -->
@@ -558,6 +550,9 @@
     <div class="toast" id="toast"></div>
 
     <script>
+      // Clerk publishable key - set via meta tag or env
+      const CLERK_PUBLISHABLE_KEY = document.querySelector('meta[name="clerk-publishable-key"]')?.content || "";
+
       const API_URL = (() => {
         const { protocol, hostname, port, origin } = window.location;
         if (protocol === "file:") return "http://127.0.0.1:8001/api";
@@ -568,6 +563,7 @@
 
       let loadedProducts = [];
       let pendingUploadProductId = null;
+      let clerk = null;
 
       function escapeHtml(str) {
         if (str === null || str === undefined) return "";
@@ -579,53 +575,64 @@
           .replace(/'/g, "&#039;");
       }
 
-      function getAuthHeaders() {
-        const secret = sessionStorage.getItem("kicks_admin_secret");
-        if (!secret) return {};
-        if (secret.startsWith("ey")) {
-          return { Authorization: `Bearer ${secret}` };
-        }
-        return { "X-API-Key": secret };
-      }
-
-      function updateAuthStatus() {
-        const secret = sessionStorage.getItem("kicks_admin_secret");
-        const badge = document.getElementById("auth-status-badge");
-        const input = document.getElementById("auth-secret-input");
-        if (secret) {
-          badge.className = "badge badge-green";
-          badge.textContent = "Connected";
-          input.value = secret;
-        } else {
-          badge.className = "badge badge-red";
-          badge.textContent = "Key Required";
-        }
-      }
-
-      function saveAuthSecret() {
-        const secret = document
-          .getElementById("auth-secret-input")
-          .value.trim();
-        if (!secret) {
-          showToast("Please enter a valid API Key or JWT token", "error");
+      async function initClerk() {
+        if (!CLERK_PUBLISHABLE_KEY) {
+          console.warn("Clerk publishable key not configured");
+          document.getElementById("auth-status-badge").textContent = "Clerk not configured";
+          document.getElementById("auth-status-badge").className = "badge badge-red";
           return;
         }
-        sessionStorage.setItem("kicks_admin_secret", secret);
-        updateAuthStatus();
-        loadOrders();
-        loadDashboard();
-        loadReviews();
-        showToast("Authentication secret saved for this session");
+
+        clerk = window.Clerk;
+        await clerk.load(CLERK_PUBLISHABLE_KEY);
+
+        // Mount Clerk components
+        clerk.mountSignIn(document.getElementById("clerk-auth-container"), {
+          signInUrl: "/admin.html",
+          afterSignInUrl: "/admin.html",
+          appearance: {
+            elements: {
+              formButtonPrimary: "btn btn-primary",
+              card: "bg-white shadow-md rounded-lg p-6",
+            },
+          },
+        });
+
+        clerk.addListener(({ user, session }) => {
+          if (user && session) {
+            updateAuthStatus(user);
+            loadCredentials();
+            document.getElementById("webauthn-section").style.display = "block";
+          } else {
+            updateAuthStatus(null);
+            document.getElementById("webauthn-section").style.display = "none";
+          }
+        });
+
+        // Check for existing session
+        if (clerk.session) {
+          updateAuthStatus(clerk.user);
+          loadCredentials();
+          document.getElementById("webauthn-section").style.display = "block";
+        }
       }
 
-      function clearAuthSecret() {
-        sessionStorage.removeItem("kicks_admin_secret");
-        document.getElementById("auth-secret-input").value = "";
-        updateAuthStatus();
-        loadOrders();
-        loadDashboard();
-        loadReviews();
-        showToast("Authentication secret cleared");
+      function getAuthHeaders() {
+        if (!clerk?.session) return {};
+        return {
+          Authorization: `Bearer ${clerk.session.getToken()}`,
+        };
+      }
+
+      function updateAuthStatus(user) {
+        const badge = document.getElementById("auth-status-badge");
+        if (user) {
+          badge.className = "badge badge-green";
+          badge.textContent = `Signed in as ${user.primaryEmailAddress?.emailAddress || user.id}`;
+        } else {
+          badge.className = "badge badge-red";
+          badge.textContent = "Sign in required";
+        }
       }
 
       async function loadProducts() {
@@ -1199,15 +1206,11 @@
         }, 3500);
       }
 
-      updateAuthStatus();
+      initClerk();
       loadProducts();
       loadOrders();
       loadDashboard();
       loadReviews();
-      if (sessionStorage.getItem("kicks_admin_secret")) {
-        loadCredentials();
-        document.getElementById("webauthn-section").style.display = "block";
-      }
     </script>
   </body>
 </html>

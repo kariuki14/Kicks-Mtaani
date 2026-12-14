@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, EmailStr, ConfigDict, field_validator
+from pydantic import BaseModel, Field, EmailStr, validator
 from typing import Literal, Optional
 from decimal import Decimal
 from datetime import datetime
@@ -57,7 +57,8 @@ class ProductResponse(ProductBase):
     review_count: int = 0
     stock_quantity: int = 0
 
-    model_config = ConfigDict(from_attributes=True)
+    class Config:
+        orm_mode = True
 
 
 class ReviewCreate(BaseModel):
@@ -72,7 +73,9 @@ class ReviewResponse(BaseModel):
     rating: int
     comment: Optional[str] = None
     created_at: Optional[datetime] = None
-    model_config = ConfigDict(from_attributes=True)
+
+    class Config:
+        orm_mode = True
 
 
 class OrderItemCreate(BaseModel):
@@ -85,7 +88,7 @@ class OrderCreate(BaseModel):
     phone: str = Field(..., min_length=7, max_length=32)
     delivery_address: str = Field(..., min_length=3, max_length=500)
     notes: Optional[str] = Field(None, max_length=1000)
-    items: list[OrderItemCreate] = Field(..., min_length=1, max_length=30)
+    items: list[OrderItemCreate] = Field(..., min_items=1, max_items=30)
 
 
 class PaymentConfirmation(BaseModel):
@@ -116,8 +119,7 @@ class UserCreate(UserBase):
     )
     role: Optional[str] = Field("customer", pattern="^(customer|admin)$")
 
-    @field_validator("password")
-    @classmethod
+    @validator("password")
     def _password_within_bcrypt_byte_limit(cls, value: str) -> str:
         # bcrypt truncates at 72 *bytes*; reject longer UTF-8 passwords here
         # instead of silently hashing a truncated prefix.
@@ -137,7 +139,8 @@ class UserResponse(UserBase):
     is_active: bool
     created_at: Optional[datetime] = None
 
-    model_config = ConfigDict(from_attributes=True)
+    class Config:
+        orm_mode = True
 
 
 class Token(BaseModel):
