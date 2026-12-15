@@ -92,12 +92,12 @@ class OrderCreate(BaseModel):
 
 
 class PaymentConfirmation(BaseModel):
-    reference: str = Field(..., min_length=6, max_length=32, pattern=r"^[A-Za-z0-9]+$")
+    reference: str = Field(..., min_length=6, max_length=32, regex=r"^[A-Za-z0-9]+$")
 
 
 class LatePaymentResolution(BaseModel):
     action: Literal["re_reserve", "refund"]
-    reference: str = Field(..., min_length=6, max_length=32, pattern=r"^[A-Za-z0-9]+$")
+    reference: str = Field(..., min_length=6, max_length=32, regex=r"^[A-Za-z0-9]+$")
 
 
 # ─── USER & AUTH SCHEMAS ─────────────────────────────────────────
@@ -106,7 +106,7 @@ EMAIL_REGEX = r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$"
 
 class UserBase(BaseModel):
     email: str = Field(
-        ..., pattern=EMAIL_REGEX, max_length=255, description="Valid email address"
+        ..., regex=EMAIL_REGEX, max_length=255, description="Valid email address"
     )
 
 
@@ -117,7 +117,7 @@ class UserCreate(UserBase):
         max_length=72,
         description="Password must be between 8 and 72 characters",
     )
-    role: Optional[str] = Field("customer", pattern="^(customer|admin)$")
+    role: Optional[str] = Field("customer", regex="^(customer|admin)$")
 
     @validator("password")
     def _password_within_bcrypt_byte_limit(cls, value: str) -> str:
@@ -129,7 +129,7 @@ class UserCreate(UserBase):
 
 
 class UserLogin(BaseModel):
-    email: str = Field(..., pattern=EMAIL_REGEX, max_length=255)
+    email: str = Field(..., regex=EMAIL_REGEX, max_length=255)
     password: str = Field(..., min_length=1, max_length=72)
 
 

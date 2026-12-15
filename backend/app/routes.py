@@ -241,6 +241,8 @@ UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 # ─── Rate limiting (simple in-memory per-IP) ─────────────────────
+# NOTE: In-memory state does not share across workers or survive restarts.
+# For horizontal scaling, replace with Redis-backed store.
 _rate_limits: dict[str, list[float]] = {}
 _rate_lock = threading.Lock()
 RATE_LIMIT_WINDOW = 60       # seconds
@@ -421,7 +423,7 @@ def get_products(
         ):
             stats_by_product[product_id_] = (avg_rating, review_count)
     for product in products:
-        data = ProductResponse.model_validate(product).model_dump()
+        data = ProductResponse.from_orm(product).dict()
         avg_rating, review_count = stats_by_product.get(product.id, (None, 0))
         data["average_rating"] = round(float(avg_rating), 1) if avg_rating is not None else None
         data["review_count"] = review_count
@@ -435,7 +437,7 @@ def get_product(product_id: int, db: Session = Depends(get_db)):
     product = db.query(Product).filter(Product.id == product_id).first()
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
-    data = ProductResponse.model_validate(product).model_dump()
+    data = ProductResponse.from_orm(product).dict()
     stats = db.query(func.avg(Review.rating), func.count(Review.id)).filter(Review.product_id == product.id).first()
     data["average_rating"] = round(float(stats[0]), 1) if stats[0] is not None else None
     data["review_count"] = stats[1]
@@ -456,7 +458,7 @@ def create_product_review(product_id: int, review: ReviewCreate, db: Session = D
     existing = db.query(Review).filter(Review.product_id == product_id, Review.user_id == current_user.id).first()
     if existing:
         raise HTTPException(status_code=409, detail="You have already reviewed this product")
-    entry = Review(product_id=product_id, user_id=current_user.id, **review.model_dump())
+    entry = Review(product_id=product_id, user_id=current_user.id, **review.dict())
     db.add(entry)
     db.commit()
     db.refresh(entry)
@@ -473,12 +475,11 @@ def create_product(
     auth: dict = Depends(verify_admin_dual),
 ):
     """Add a new product (Admin only: requires Admin API Key or Admin JWT)."""
-    values = product.model_dump()
+    values = product.dict()
     quantity = values.pop("stock_quantity", None)
     if quantity is None:
-        quantity = 1 if values.get("in_stock", True) else 0
+        quantity = 1 if values.pop("in_stock", True) else 0
     values["stock_quantity"] = quantity
-    values["in_stock"] = quantity > 0
     new_product = Product(**values)
     db.add(new_product)
     db.commit()
@@ -500,14 +501,14 @@ def update_product(
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
 
-    update_values = updates.model_dump(exclude_unset=True)
+    update_values = updates.dict(exclude_unset=True)
     if update_values.get("stock_quantity") is not None:
-        update_values["in_stock"] = update_values["stock_quantity"] > 0
+        pass  # in_stock is computed from stock_quantity
     else:
         update_values.pop("stock_quantity", None)
         if "in_stock" in update_values:
             update_values["stock_quantity"] = (
-                max(product.stock_quantity, 1) if update_values["in_stock"] else 0
+                max(product.stock_quantity, 1) if update_values.pop("in_stock") else 0
             )
     for field, value in update_values.items():
         setattr(product, field, value)
@@ -627,7 +628,6 @@ def create_order(
                 .update(
                     {
                         Product.stock_quantity: Product.stock_quantity - quantity,
-                        Product.in_stock: Product.stock_quantity - quantity > 0,
                     },
                     synchronize_session=False,
                 )
@@ -698,7 +698,6 @@ def cancel_order(
             db.query(Product).filter(Product.id == item.product_id).update(
                 {
                     Product.stock_quantity: Product.stock_quantity + item.quantity,
-                    Product.in_stock: True,
                 },
                 synchronize_session=False,
             )
@@ -877,7 +876,6 @@ def resolve_late_payment(
             .update(
                 {
                     Product.stock_quantity: Product.stock_quantity - quantity,
-                    Product.in_stock: Product.stock_quantity - quantity > 0,
                 },
                 synchronize_session=False,
             )
@@ -962,7 +960,6 @@ def admin_cancel_order(
             db.query(Product).filter(Product.id == item.product_id).update(
                 {
                     Product.stock_quantity: Product.stock_quantity + item.quantity,
-                    Product.in_stock: True,
                 },
                 synchronize_session=False,
             )
@@ -1688,8 +1685,11 @@ def list_webauthn_credentials(
     db: Session = Depends(get_db),
 ):
     """List all passkey credentials for the current admin."""
+    user_id = auth.get("user_id")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Admin user context missing (API key auth cannot manage passkeys)")
     creds = db.query(WebAuthnCredential).filter(
-        WebAuthnCredential.user_id == auth["user_id"]
+        WebAuthnCredential.user_id == user_id
     ).order_by(WebAuthnCredential.created_at.desc()).all()
     return [
         {
@@ -1709,26 +1709,30 @@ def list_webauthn_credentials(
 @router.delete("/admin/webauthn/credentials/{cred_id}")
 def delete_webauthn_credential(
     cred_id: int,
+    request: Request,
     auth: dict = Depends(verify_admin_dual),
     db: Session = Depends(get_db),
 ):
     """Delete a passkey credential. Enforces minimum 2 credentials per admin."""
+    user_id = auth.get("user_id")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Admin user context missing (API key auth cannot manage passkeys)")
     cred = db.query(WebAuthnCredential).filter(
         WebAuthnCredential.id == cred_id,
-        WebAuthnCredential.user_id == auth["user_id"],
+        WebAuthnCredential.user_id == user_id,
     ).first()
     if not cred:
         raise HTTPException(status_code=404, detail="Credential not found")
 
     remaining = db.query(WebAuthnCredential).filter(
-        WebAuthnCredential.user_id == auth["user_id"]
+        WebAuthnCredential.user_id == user_id
     ).count()
     if remaining <= 2:
         raise HTTPException(status_code=409, detail="Minimum 2 passkeys required per admin. Enroll a replacement first.")
 
     db.delete(cred)
     db.commit()
-    _log_auth_event(db, session.user_id, "webauthn_credential_deleted", request, {"credential_id": cred.credential_id})
+    _log_auth_event(db, user_id, "webauthn_credential_deleted", request, {"credential_id": cred.credential_id})
     return {"status": "deleted"}
 
 # ... (other admin endpoints migrate to get_admin_session similarly)

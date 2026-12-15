@@ -200,18 +200,45 @@ async def handle_clerk_webhook(
     if not (svix_id and svix_timestamp and svix_signature):
         raise HTTPException(status_code=400, detail="Missing svix headers")
 
-    # Verify signature using svix
-    try:
-        from svix import Webhook
-        wh = Webhook(CLERK_WEBHOOK_SECRET)
-        wh.verify(body, {
-            "svix-id": svix_id,
-            "svix-timestamp": svix_timestamp,
-            "svix-signature": svix_signature,
-        })
-    except Exception as e:
-        logger.warning("Clerk webhook signature verification failed: %s", e)
-        raise HTTPException(status_code=400, detail="Invalid webhook signature")
+    # Verify signature manually (Svix format: HMAC-SHA256 of "msg_id.timestamp.payload")
+    if CLERK_WEBHOOK_SECRET:
+        try:
+            import hmac
+            import hashlib
+            import base64
+
+            # Parse versioned signatures (format: "v1,<base64_signature> [v2,...]")
+            signatures = [s.strip() for s in svix_signature.split(" ") if s.strip()]
+            valid = False
+            for versioned_sig in signatures:
+                if not versioned_sig.startswith("v1,"):
+                    continue
+                sig_b64 = versioned_sig[3:]  # Remove "v1,"
+                try:
+                    expected_sig = base64.b64decode(sig_b64)
+                except Exception:
+                    continue
+
+                # Compute expected signature: HMAC-SHA256(secret, "msg_id.timestamp.payload")
+                signed_content = f"{svix_id}.{svix_timestamp}.{body.decode()}".encode()
+                computed_sig = hmac.new(
+                    CLERK_WEBHOOK_SECRET.encode(),
+                    signed_content,
+                    hashlib.sha256
+                ).digest()
+
+                if hmac.compare_digest(computed_sig, expected_sig):
+                    valid = True
+                    break
+
+            if not valid:
+                logger.warning("Clerk webhook signature verification failed: no matching signature")
+                raise HTTPException(status_code=400, detail="Invalid webhook signature")
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.warning("Clerk webhook signature verification error: %s", e)
+            raise HTTPException(status_code=400, detail="Invalid webhook signature")
 
     import json
     payload = json.loads(body)

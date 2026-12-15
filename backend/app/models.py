@@ -1,13 +1,17 @@
 from sqlalchemy import Column, Integer, String, Numeric, Boolean, DateTime, CheckConstraint, ForeignKey, UniqueConstraint, func, LargeBinary, JSON, BigInteger, Index
 from sqlalchemy.orm import relationship
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.dialects.postgresql import JSONB
 from app.database import Base
 
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (
+        Index("ix_users_id", "id"),
+    )
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True)
     email = Column(String(255), unique=True, index=True, nullable=False)
     hashed_password = Column(String(255), nullable=True)  # nullable for Clerk/magic-link users
     clerk_user_id = Column(String(255), unique=True, index=True, nullable=True)  # Clerk user ID
@@ -110,8 +114,13 @@ class AuthEvent(Base):
 
 class Product(Base):
     __tablename__ = "products"
+    __table_args__ = (
+        CheckConstraint("price >= 0", name="product_price_non_negative"),
+        CheckConstraint("stock_quantity >= 0", name="product_stock_non_negative"),
+        Index("ix_products_id", "id"),
+    )
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True)
     name = Column(String(255), nullable=False, index=True)
     category = Column(String(100), nullable=False, index=True, default="Other")
     subcategory = Column(String(100), nullable=True, index=True)
@@ -121,22 +130,36 @@ class Product(Base):
     size = Column(String(100), nullable=True)
     condition = Column(String(100), nullable=True)
     colorway = Column(String(200), nullable=True)
-    in_stock = Column(Boolean, default=True, nullable=False, index=True)
     stock_quantity = Column(Integer, default=0, server_default="0", nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 
-    __table_args__ = (
-        CheckConstraint("price >= 0", name="product_price_non_negative"),
-        CheckConstraint("stock_quantity >= 0", name="product_stock_non_negative"),
-    )
+    @hybrid_property
+    def in_stock(self) -> bool:
+        return self.stock_quantity > 0
+
+    @in_stock.setter
+    def in_stock(self, value: bool):
+        if value and self.stock_quantity == 0:
+            self.stock_quantity = 1
+        elif not value:
+            self.stock_quantity = 0
+
+    @in_stock.expression
+    def in_stock(cls):
+        return cls.stock_quantity > 0
+
     reviews = relationship("Review", back_populates="product", cascade="all, delete-orphan")
 
 
 class Review(Base):
     __tablename__ = "reviews"
+    __table_args__ = (
+        CheckConstraint("rating >= 1 AND rating <= 5", name="review_rating_range"),
+        Index("ix_reviews_id", "id"),
+    )
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True)
     product_id = Column(Integer, ForeignKey("products.id", ondelete="CASCADE"), nullable=False, index=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     rating = Column(Integer, nullable=False)
@@ -144,13 +167,22 @@ class Review(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     product = relationship("Product", back_populates="reviews")
     user = relationship("User")
-    __table_args__ = (CheckConstraint("rating >= 1 AND rating <= 5", name="review_rating_range"),)
 
 
 class Order(Base):
     __tablename__ = "orders"
+    __table_args__ = (
+        CheckConstraint("total >= 0", name="order_total_non_negative"),
+        CheckConstraint("status IN ('pending', 'confirmed', 'cancelled', 'fulfilled')", name="order_status_valid"),
+        CheckConstraint(
+            "payment_status IN ('unpaid', 'paid', 'refund_pending', 'refunded')",
+            name="order_payment_status_valid",
+        ),
+        UniqueConstraint("payment_reference", name="uq_orders_payment_reference"),
+        Index("ix_orders_id", "id"),
+    )
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True)
     order_number = Column(String(20), unique=True, nullable=False, index=True)
     customer_id = Column(Integer, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True)
     customer_name = Column(String(160), nullable=False)
@@ -167,21 +199,17 @@ class Order(Base):
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
     items = relationship("OrderItem", back_populates="order", cascade="all, delete-orphan")
     customer = relationship("User")
-    __table_args__ = (
-        CheckConstraint("total >= 0", name="order_total_non_negative"),
-        CheckConstraint("status IN ('pending', 'confirmed', 'cancelled', 'fulfilled')", name="order_status_valid"),
-        CheckConstraint(
-            "payment_status IN ('unpaid', 'paid', 'refund_pending', 'refunded')",
-            name="order_payment_status_valid",
-        ),
-        UniqueConstraint("payment_reference", name="uq_orders_payment_reference"),
-    )
 
 
 class OrderItem(Base):
     __tablename__ = "order_items"
+    __table_args__ = (
+        CheckConstraint("unit_price >= 0", name="order_item_price_non_negative"),
+        CheckConstraint("quantity > 0", name="order_item_quantity_positive"),
+        Index("ix_order_items_id", "id"),
+    )
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Integer, primary_key=True)
     order_id = Column(Integer, ForeignKey("orders.id", ondelete="CASCADE"), nullable=False, index=True)
     product_id = Column(Integer, ForeignKey("products.id", ondelete="SET NULL"), nullable=True, index=True)
     product_name = Column(String(255), nullable=False)
@@ -189,7 +217,3 @@ class OrderItem(Base):
     unit_price = Column(Numeric(10, 2), nullable=False)
     quantity = Column(Integer, nullable=False)
     order = relationship("Order", back_populates="items")
-    __table_args__ = (
-        CheckConstraint("unit_price >= 0", name="order_item_price_non_negative"),
-        CheckConstraint("quantity > 0", name="order_item_quantity_positive"),
-    )
