@@ -3,12 +3,13 @@ import os
 import uuid
 import time
 import threading
+import requests
 import cloudinary
 import cloudinary.uploader
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 from urllib.parse import urlparse, unquote
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, File, Request, status
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy import func, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -42,6 +43,33 @@ from app.auth import (
 router = APIRouter()
 MAX_OPEN_UNPAID_ORDERS = 3
 logger = logging.getLogger(__name__)
+
+
+def _send_welcome_email(recipient: str) -> None:
+    """Send the published Resend welcome template without affecting signup."""
+    api_key = _env_clean("RESEND_API_KEY")
+    if not api_key:
+        logger.info("Welcome email skipped because RESEND_API_KEY is not configured.")
+        return
+
+    template_id = _env_clean("RESEND_WELCOME_TEMPLATE_ID") or "kicks-mtaani-welcome"
+    try:
+        response = requests.post(
+            "https://api.resend.com/emails",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "from": "Kicks Mtaani <hello@mail.kicksmtaanike.live>",
+                "to": [recipient],
+                "template": {"id": template_id, "variables": {}},
+            },
+            timeout=5,
+        )
+        response.raise_for_status()
+    except requests.RequestException as exc:
+        logger.warning("Welcome email could not be sent via Resend: %s", exc)
 
 
 # ─── Cloudinary Configuration ────────────────────────────────────
@@ -224,7 +252,12 @@ def _sanitize_filename(filename: str | None) -> str:
 
 # ─── AUTHENTICATION ROUTES ───────────────────────────────────────
 @router.post("/auth/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
-def register_user(user_in: UserCreate, request: Request, db: Session = Depends(get_db)):
+def register_user(
+    user_in: UserCreate,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     """Register a new user account."""
     _check_rate_limit(request, max_requests=10, scope="register")
     if not user_in.consent_to_terms_and_privacy:
@@ -259,6 +292,7 @@ def register_user(user_in: UserCreate, request: Request, db: Session = Depends(g
             detail="A user with this email already exists"
         )
     db.refresh(new_user)
+    background_tasks.add_task(_send_welcome_email, new_user.email)
     return new_user
 
 
