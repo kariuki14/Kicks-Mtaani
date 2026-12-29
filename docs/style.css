@@ -92,6 +92,52 @@ header h1 {
   gap: 8px;
 }
 
+header h1.site-brand {
+  margin: 0;
+  font-size: inherit;
+  letter-spacing: 0;
+  text-transform: none;
+  gap: 0;
+}
+
+.site-brand-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-inverted);
+  text-decoration: none;
+}
+
+.site-brand-mark {
+  display: block;
+  width: 44px;
+  height: 44px;
+  object-fit: contain;
+  flex: 0 0 auto;
+}
+
+.site-brand-copy {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.1;
+}
+
+.site-brand-name {
+  color: var(--text-inverted);
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+}
+
+.site-brand-tagline {
+  margin-top: 4px;
+  color: var(--text-inverted-muted);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+}
+
 .nav-links {
   display: flex;
   align-items: center;
@@ -1287,7 +1333,38 @@ footer {
 .footer-logo-wrap {
   display: flex;
   align-items: center;
+  gap: 11px;
   padding: 2px 0 6px;
+}
+
+.footer-brand-mark {
+  display: block;
+  width: 48px;
+  height: 48px;
+  object-fit: contain;
+  flex: 0 0 auto;
+}
+
+.footer-brand-copy {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.1;
+}
+
+.footer-brand-name {
+  color: #ffffff;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+}
+
+.footer-brand-descriptor {
+  margin-top: 5px;
+  color: #a1a1aa;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
 }
 
 .footer-logo {
