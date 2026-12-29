@@ -23,6 +23,7 @@ from app.schemas import (
     ProductResponse,
     UserCreate,
     UserLogin,
+    AccountDeletionRequest,
     UserResponse,
     Token,
     ReviewCreate,
@@ -259,6 +260,11 @@ def register_user(
 ):
     """Register a new user account."""
     _check_rate_limit(request, max_requests=10, scope="register")
+    if not user_in.consent_to_terms_and_privacy:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="You must agree to the Terms of Service and Privacy Policy to register"
+        )
     existing_user = db.query(User).filter(User.email == user_in.email.lower()).first()
     if existing_user:
         raise HTTPException(
@@ -322,6 +328,97 @@ def login_user(login_data: UserLogin, request: Request, db: Session = Depends(ge
 def get_current_user_profile(current_user: User = Depends(get_current_user)):
     """Get profile details of the authenticated user."""
     return current_user
+
+
+def _anonymize_customer_data(db: Session, user: User) -> None:
+    """Anonymize retained order records and deactivate a customer account."""
+    orders = (
+        db.query(Order)
+        .filter(Order.customer_id == user.id)
+        .with_for_update()
+        .all()
+    )
+    for order in orders:
+        if order.status == "pending" and order.payment_status == "unpaid":
+            # Conditional transition ensures inventory is released only once,
+            # even if expiry or a customer cancellation races with this request.
+            cancelled = (
+                db.query(Order)
+                .filter(
+                    Order.id == order.id,
+                    Order.status == "pending",
+                    Order.payment_status == "unpaid",
+                )
+                .update({Order.status: "cancelled"}, synchronize_session=False)
+            )
+            if cancelled:
+                for item in order.items:
+                    if item.product_id is not None:
+                        db.query(Product).filter(Product.id == item.product_id).update(
+                            {
+                                Product.stock_quantity: Product.stock_quantity + item.quantity,
+                                Product.in_stock: True,
+                            },
+                            synchronize_session=False,
+                        )
+
+        # Keep order IDs, item descriptions, totals, and payment status for
+        # business records while removing customer contact and delivery data.
+        order.customer_name = "(deleted)"
+        order.phone = ""
+        order.delivery_address = ""
+        order.notes = None
+        # A payment reference can link an order to an individual transaction.
+        order.payment_reference = None
+
+    # Reviews can contain identifying text and should not remain attached to
+    # the anonymized customer record.
+    db.query(Review).filter(Review.user_id == user.id).delete(
+        synchronize_session=False
+    )
+
+    user.email = f"deleted-{uuid.uuid4().hex}@example.invalid"
+    user.hashed_password = get_password_hash(uuid.uuid4().hex)
+    user.is_active = False
+
+
+@router.delete("/auth/me")
+def delete_current_customer_account(
+    deletion: AccountDeletionRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Deactivate and anonymize the authenticated customer's account."""
+    if current_user.role != "customer":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only customer accounts can be deleted here",
+        )
+    _check_rate_limit(request, max_requests=5, scope="account-delete")
+
+    user = (
+        db.query(User)
+        .filter(User.id == current_user.id)
+        .with_for_update()
+        .first()
+    )
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if not verify_password(deletion.current_password, user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Password confirmation failed",
+        )
+
+    try:
+        _anonymize_customer_data(db, user)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    return {"message": "Account anonymized successfully"}
 
 
 # ─── PRODUCTS (PUBLIC) ───────────────────────────────────────────
@@ -498,11 +595,11 @@ def get_payment_instructions():
     account_name = os.getenv("MPESA_ACCOUNT_NAME", "Kicks Mtaani").strip()
     custom = os.getenv("MPESA_PAYMENT_INSTRUCTIONS", "").strip()
     if paybill:
-        instructions = f"Pay KSh amount to Paybill {paybill} using the order number as the account/reference."
+        instructions = f"Pay KSh amount to Paybill {paybill} using the order number as the account/reference. Verify payment in your M-Pesa business statement. Confirm within 45 minutes or order cancels and stock is released."
     elif till_number:
-        instructions = f"Pay KSh amount to Till {till_number}, then send the M-Pesa confirmation code on WhatsApp."
+        instructions = f"Pay KSh amount to Till {till_number}, then send the M-Pesa confirmation code on WhatsApp. Verify payment in your M-Pesa business statement. Confirm within 45 minutes or order cancels and stock is released."
     else:
-        instructions = custom or "Continue in WhatsApp to confirm the current M-Pesa payment details."
+        instructions = custom or "Continue in WhatsApp to confirm the current M-Pesa payment details. Verify payment in your M-Pesa business statement. Confirm within 45 minutes or order cancels and stock is released."
     return {
         "method": "manual_mpesa",
         "paybill": paybill or None,
@@ -510,6 +607,72 @@ def get_payment_instructions():
         "account_name": account_name,
         "instructions": instructions,
         "verified_automatically": False,
+    }
+
+
+@router.post("/mpesa/webhook")
+async def mpesa_webhook(request: Request, db: Session = Depends(get_db)):
+    """Receive M-Pesa C2B payment callbacks."""
+    body = await request.json()
+    body_body = body.get("Body", {})
+    stkpush = body_body.get("stkpush", {})
+    result_code = stkpush.get("ResultCode")
+    checkout_request_id = stkpush.get("CheckoutRequestID")
+    mpesa_receipt_number = stkpush.get("MpesaReceiptNumber")
+    phone = stkpush.get("PhoneNumber")
+
+    if result_code != 0:
+        return {"status": "failed", "reason": "Payment failed or cancelled"}
+
+    if not checkout_request_id:
+        return {"status": "error", "reason": "Missing CheckoutRequestID"}
+
+    # Reject duplicate callbacks
+    existing = db.query(Order).filter(Order.payment_reference == checkout_request_id).first()
+    if existing and existing.payment_status == "paid":
+        return {"status": "success", "order_id": existing.id}
+
+    # Find order by CheckoutRequestID (stored as payment_reference) or phone
+    order = db.query(Order).filter(
+        (Order.payment_reference == checkout_request_id) | (Order.phone == phone)
+    ).first()
+
+    if not order:
+        return {"status": "error", "reason": "Order not found"}
+
+    if order.payment_status == "paid":
+        return {"status": "success", "order_id": order.id}
+
+    # Update order: paid & confirmed
+    order.payment_status = "paid"
+    order.status = "confirmed"
+    order.payment_reference = mpesa_receipt_number
+    order.paid_at = datetime.now(timezone.utc)
+
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return {"status": "error", "reason": "Duplicate reference recorded"}
+
+    return {"status": "success", "order_id": order.id}
+
+
+@router.get("/mpesa/status/{order_id}")
+def mpesa_status(order_id: int, db: Session = Depends(get_db)):
+    """Customer-facing endpoint to check order payment status."""
+    order = db.query(Order).filter(Order.id == order_id).first()
+    if not order:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
+
+    return {
+        "order_number": order.order_number,
+        "status": order.status,
+        "payment_status": order.payment_status,
+        "expires_at": order.expires_at.isoformat() if order.expires_at else None,
+        "paid_at": order.paid_at.isoformat() if order.paid_at else None,
+        "payment_reference": order.payment_reference,
+        "total": float(order.total) if order.total else 0.0,
     }
 
 
@@ -559,6 +722,7 @@ def create_order(
         status="pending",
         expires_at=datetime.now(timezone.utc).replace(microsecond=0) + timedelta(minutes=45),
         total=0,
+        payment_reference=order_in.payment_reference,
     )
     total = 0
     try:
@@ -755,6 +919,12 @@ def confirm_manual_payment(
     order.payment_status = "paid"
     order.status = "confirmed"
     order.paid_at = datetime.now(timezone.utc)
+    # Audit log
+    logger.info(
+        "Payment confirmed by admin: order=%s admin_ip=%s",
+        order.id,
+        request.client.host if request.client else "unknown",
+    )
     try:
         db.commit()
     except IntegrityError:
@@ -794,6 +964,12 @@ def resolve_late_payment(
         order.payment_status = "refund_pending"
         order.payment_reference = reference
         order.paid_at = datetime.now(timezone.utc)
+        # Audit log
+        logger.info(
+            "Late payment refund recorded by admin: order=%s admin_ip=%s",
+            order.id,
+            request.client.host if request.client else "unknown",
+        )
         try:
             db.commit()
         except IntegrityError:
@@ -838,6 +1014,12 @@ def resolve_late_payment(
     order.payment_reference = reference
     order.paid_at = datetime.now(timezone.utc)
     order.status = "confirmed"
+    # Audit log
+    logger.info(
+        "Late payment re-reserved by admin: order=%s admin_ip=%s",
+        order.id,
+        request.client.host if request.client else "unknown",
+    )
     try:
         db.commit()
     except IntegrityError:
@@ -860,6 +1042,12 @@ def mark_late_payment_refunded(
     if order.status != "cancelled" or order.payment_status != "refund_pending":
         raise HTTPException(status_code=409, detail="Only a recorded refund due can be marked refunded")
     order.payment_status = "refunded"
+    # Audit log
+    logger.info(
+        "Order marked refunded by admin: order=%s admin_ip=%s",
+        order.id,
+        request.client.host if request.client else "unknown",
+    )
     db.commit()
     return {"order_number": order.order_number, "payment_status": order.payment_status, "status": order.status}
 
@@ -913,6 +1101,45 @@ def admin_cancel_order(
             )
     db.commit()
     return {"order_number": order.order_number, "status": "cancelled"}
+
+
+@router.get("/terms", include_in_schema=False)
+def get_terms():
+    """Serve the Terms of Service page."""
+    from fastapi.responses import FileResponse
+    return FileResponse("docs/terms.html")
+
+
+@router.get("/privacy", include_in_schema=False)
+def get_privacy():
+    """Serve the Privacy Policy page."""
+    from fastapi.responses import FileResponse
+    return FileResponse("docs/privacy.html")
+
+
+@router.delete("/user/data", status_code=status.HTTP_200_OK)
+def delete_user_data(
+    user_id: int,
+    db: Session = Depends(get_db),
+    _auth: dict = Depends(verify_admin_access),
+):
+    """Admin-requested anonymization for a specific customer account."""
+    user = db.query(User).filter(User.id == user_id).with_for_update().first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if user.role != "customer":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only customer accounts can be anonymized here",
+        )
+
+    try:
+        _anonymize_customer_data(db, user)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return {"message": "Customer account anonymized successfully"}
 
 
 def _remove_local_image(image_url: Optional[str]) -> None:
