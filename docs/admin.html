@@ -3,6 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/png" sizes="72x72" href="images/kicks-mtaani-favicon.png?v=1" />
+    <link rel="apple-touch-icon" href="images/kicks-mtaani-favicon.png?v=1" />
     <meta name="robots" content="noindex, nofollow" />
     <title>Kicks Mtaani Admin</title>
     <style>
@@ -337,15 +339,32 @@
         box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
         border-left: 4px solid #ffffff;
       }
+
+      .admin-brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .admin-brand-mark {
+        display: block;
+        width: 44px;
+        height: 44px;
+        object-fit: contain;
+        flex: 0 0 auto;
+      }
     </style>
   </head>
   <body>
     <header>
-      <div>
-        <h1>Kicks Mtaani Admin</h1>
-        <p class="subtitle">
-          Secure management dashboard — Nakuru basketball merch.
-        </p>
+      <div class="admin-brand">
+        <img class="admin-brand-mark" src="images/kicks-mtaani-logo-mark.png" alt="" width="190" height="190" />
+        <div>
+          <h1>Kicks Mtaani Admin</h1>
+          <p class="subtitle">
+            Secure management dashboard — Nakuru basketball merch.
+          </p>
+        </div>
       </div>
     </header>
 
