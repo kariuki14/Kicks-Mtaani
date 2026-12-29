@@ -797,6 +797,16 @@
                 </button>
               </div>
             </div>
+            <section class="order-history" aria-labelledby="order-history-title">
+              <div class="order-history-heading">
+                <div>
+                  <h3 id="order-history-title">Order history</h3>
+                  <p>Payment confirmation and delivery updates will appear here.</p>
+                </div>
+                <button class="order-refresh" type="button" onclick="loadOrderHistory()">Refresh</button>
+              </div>
+              <div class="customer-orders-list" id="orders-list" aria-live="polite"><div class="orders-empty">Loading your orders…</div></div>
+            </section>
             <section class="account-delete" id="delete-account-section" aria-labelledby="delete-account-title" hidden>
               <button class="account-delete-toggle" id="delete-account-toggle" type="button">Delete account</button>
               <form class="account-delete-form" id="delete-account-form" hidden>
@@ -813,16 +823,6 @@
                   <button class="account-delete-cancel" id="delete-account-cancel" type="button">Keep my account</button>
                 </div>
               </form>
-            </section>
-            <section class="order-history" aria-labelledby="order-history-title">
-              <div class="order-history-heading">
-                <div>
-                  <h3 id="order-history-title">Order history</h3>
-                  <p>Payment confirmation and delivery updates will appear here.</p>
-                </div>
-                <button class="order-refresh" type="button" onclick="loadOrderHistory()">Refresh</button>
-              </div>
-              <div class="customer-orders-list" id="orders-list" aria-live="polite"><div class="orders-empty">Loading your orders…</div></div>
             </section>
           </div>
 
