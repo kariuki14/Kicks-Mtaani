@@ -138,6 +138,10 @@ class UserLogin(BaseModel):
     password: str = Field(..., min_length=1, max_length=72)
 
 
+class AccountDeletionRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=72)
+
+
 class UserResponse(UserBase):
     id: int
     role: str

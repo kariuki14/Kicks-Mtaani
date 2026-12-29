@@ -22,6 +22,7 @@ from app.schemas import (
     ProductResponse,
     UserCreate,
     UserLogin,
+    AccountDeletionRequest,
     UserResponse,
     Token,
     ReviewCreate,
@@ -293,6 +294,97 @@ def login_user(login_data: UserLogin, request: Request, db: Session = Depends(ge
 def get_current_user_profile(current_user: User = Depends(get_current_user)):
     """Get profile details of the authenticated user."""
     return current_user
+
+
+def _anonymize_customer_data(db: Session, user: User) -> None:
+    """Anonymize retained order records and deactivate a customer account."""
+    orders = (
+        db.query(Order)
+        .filter(Order.customer_id == user.id)
+        .with_for_update()
+        .all()
+    )
+    for order in orders:
+        if order.status == "pending" and order.payment_status == "unpaid":
+            # Conditional transition ensures inventory is released only once,
+            # even if expiry or a customer cancellation races with this request.
+            cancelled = (
+                db.query(Order)
+                .filter(
+                    Order.id == order.id,
+                    Order.status == "pending",
+                    Order.payment_status == "unpaid",
+                )
+                .update({Order.status: "cancelled"}, synchronize_session=False)
+            )
+            if cancelled:
+                for item in order.items:
+                    if item.product_id is not None:
+                        db.query(Product).filter(Product.id == item.product_id).update(
+                            {
+                                Product.stock_quantity: Product.stock_quantity + item.quantity,
+                                Product.in_stock: True,
+                            },
+                            synchronize_session=False,
+                        )
+
+        # Keep order IDs, item descriptions, totals, and payment status for
+        # business records while removing customer contact and delivery data.
+        order.customer_name = "(deleted)"
+        order.phone = ""
+        order.delivery_address = ""
+        order.notes = None
+        # A payment reference can link an order to an individual transaction.
+        order.payment_reference = None
+
+    # Reviews can contain identifying text and should not remain attached to
+    # the anonymized customer record.
+    db.query(Review).filter(Review.user_id == user.id).delete(
+        synchronize_session=False
+    )
+
+    user.email = f"deleted-{uuid.uuid4().hex}@example.invalid"
+    user.hashed_password = get_password_hash(uuid.uuid4().hex)
+    user.is_active = False
+
+
+@router.delete("/auth/me")
+def delete_current_customer_account(
+    deletion: AccountDeletionRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Deactivate and anonymize the authenticated customer's account."""
+    if current_user.role != "customer":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only customer accounts can be deleted here",
+        )
+    _check_rate_limit(request, max_requests=5, scope="account-delete")
+
+    user = (
+        db.query(User)
+        .filter(User.id == current_user.id)
+        .with_for_update()
+        .first()
+    )
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if not verify_password(deletion.current_password, user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Password confirmation failed",
+        )
+
+    try:
+        _anonymize_customer_data(db, user)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    return {"message": "Account anonymized successfully"}
 
 
 # ─── PRODUCTS (PUBLIC) ───────────────────────────────────────────
@@ -991,49 +1083,29 @@ def get_privacy():
     return FileResponse("docs/privacy.html")
 
 
-@router.delete("/user/data", response_model=UserResponse, status_code=status.HTTP_200_OK)
+@router.delete("/user/data", status_code=status.HTTP_200_OK)
 def delete_user_data(
-    request: Request,
+    user_id: int,
     db: Session = Depends(get_db),
-    auth: dict = Depends(verify_admin_access),
+    _auth: dict = Depends(verify_admin_access),
 ):
-    """Anonymize user data per GDPR/Kenya Data Protection Act.
-    
-    Password is replaced with a hash placeholder; orders are pseudonymized
-    (user_id set to NULL) to preserve aggregate data while removing PII.
-    """
-    # Find the user associated with the current auth session
-    email = auth.get("email")
-    if not email:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Unable to identify user"
-        )
-    
-    user = db.query(User).filter(User.email == email).first()
+    """Admin-requested anonymization for a specific customer account."""
+    user = db.query(User).filter(User.id == user_id).with_for_update().first()
     if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if user.role != "customer":
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="User not found"
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only customer accounts can be anonymized here",
         )
-    
-    # Anonymize password with placeholder
-    user.hashed_password = "$2y$10$placeholder$anonymized"
-    
-    # Pseudonymize orders: clear user reference but keep aggregate data
-    for order in user.orders:
-        order.customer_name = "(deleted)"
-        order.phone = ""
-        order.delivery_address = ""
-        order.payment_reference = None
-        if order.items:
-            for item in order.items:
-                item.product_name = "(deleted)"
-    
-    user.email = "deleted-user@example.com"
-    db.commit()
-    db.refresh(user)
-    return user
+
+    try:
+        _anonymize_customer_data(db, user)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return {"message": "Customer account anonymized successfully"}
 
 
 def _remove_local_image(image_url: Optional[str]) -> None:

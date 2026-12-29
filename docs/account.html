@@ -199,6 +199,19 @@
         font-size: 11px;
       }
 
+      .auth-consent {
+        display: flex;
+        align-items: flex-start;
+        gap: 9px;
+        margin: 0 0 18px;
+        color: var(--text-secondary);
+        font-size: 12px;
+        line-height: 1.5;
+      }
+
+      .auth-consent input { margin-top: 3px; }
+      .auth-consent a { color: var(--text-primary); font-weight: 700; }
+
       .password-wrap {
         position: relative;
       }
@@ -336,6 +349,39 @@
         min-height: 42px;
         padding: 11px 15px;
       }
+
+      .account-delete {
+        margin-top: 16px;
+        padding: 20px;
+        border: 1px solid var(--border-light);
+        background: var(--bg-surface);
+      }
+
+      .account-delete-toggle,
+      .account-delete-cancel {
+        margin-top: 0;
+        width: auto;
+        min-height: 40px;
+        padding: 10px 14px;
+        border: 1px solid #b91c1c;
+        background: transparent;
+        color: #b91c1c;
+        font: inherit;
+        font-size: 12px;
+        font-weight: 800;
+        cursor: pointer;
+      }
+
+      .account-delete h3 { margin: 0 0 8px; font-size: 17px; }
+      .account-delete p { margin: 0 0 14px; color: var(--text-muted); font-size: 13px; line-height: 1.55; }
+      .account-delete-form { max-width: 520px; }
+      .account-delete-form label { display: block; margin: 0 0 7px; color: var(--text-secondary); font-size: 11px; font-weight: 800; letter-spacing: .6px; text-transform: uppercase; }
+      .account-delete-form input[type="password"] { width: 100%; padding: 12px 14px; border: 1px solid var(--border-light); background: var(--bg-surface); color: var(--text-primary); font: inherit; }
+      .account-delete-confirm { display: flex; align-items: flex-start; gap: 9px; margin: 14px 0; color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
+      .account-delete-confirm input { margin-top: 3px; }
+      .account-delete-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+      .account-delete-submit { width: auto; margin-top: 0; background: #b91c1c; border-color: #b91c1c; }
+      .account-delete-submit:hover:not(:disabled) { background: #991b1b; border-color: #991b1b; }
 
       .account-profile-info { min-width:0; flex:1; }
       .account-profile-info .account-eyebrow { margin-bottom:5px; color:var(--text-muted); font-size:10px; }
@@ -701,6 +747,15 @@
                   </button>
                 </div>
               </div>
+              <label class="auth-consent" for="register-consent">
+                <input
+                  type="checkbox"
+                  id="register-consent"
+                  name="consent_to_terms_and_privacy"
+                  required
+                />
+                <span>I agree to the <a href="terms.html" target="_blank" rel="noopener noreferrer">Terms of Service</a> and <a href="privacy.html" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.</span>
+              </label>
               <button class="auth-submit" data-anim style="--anim-delay:0.56s" id="register-submit" type="submit">
                 Create account
               </button>
@@ -742,6 +797,23 @@
                 </button>
               </div>
             </div>
+            <section class="account-delete" id="delete-account-section" aria-labelledby="delete-account-title" hidden>
+              <button class="account-delete-toggle" id="delete-account-toggle" type="button">Delete account</button>
+              <form class="account-delete-form" id="delete-account-form" hidden>
+                <h3 id="delete-account-title">Delete your account</h3>
+                <p>Your sign-in will be disabled and your profile contact details removed. Reviews will be deleted. Unpaid pending orders will be cancelled. Order records will remain with your personal delivery and contact details and payment reference removed.</p>
+                <label for="delete-current-password">Confirm your password</label>
+                <input id="delete-current-password" name="current_password" type="password" autocomplete="current-password" maxlength="72" required />
+                <label class="account-delete-confirm">
+                  <input id="delete-account-confirm" type="checkbox" required />
+                  <span>I understand this action cannot be undone.</span>
+                </label>
+                <div class="account-delete-actions">
+                  <button class="auth-submit account-delete-submit" id="delete-account-submit" type="submit">Permanently delete account</button>
+                  <button class="account-delete-cancel" id="delete-account-cancel" type="button">Keep my account</button>
+                </div>
+              </form>
+            </section>
             <section class="order-history" aria-labelledby="order-history-title">
               <div class="order-history-heading">
                 <div>
@@ -932,8 +1004,42 @@
         }
 
         document.getElementById("admin-link").hidden = user.role !== "admin";
+        document.getElementById("delete-account-section").hidden = user.role !== "customer";
         switchMode("account");
         loadOrderHistory();
+      }
+
+      async function handleAccountDeletion(event) {
+        event.preventDefault();
+        const passwordInput = document.getElementById("delete-current-password");
+        const button = document.getElementById("delete-account-submit");
+        const password = passwordInput.value;
+        if (!password) {
+          setMessage("Enter your current password to confirm account deletion.", "error");
+          passwordInput.focus();
+          return;
+        }
+
+        setLoading(button, true, "Deleting account...");
+        try {
+          await api("/auth/me", {
+            method: "DELETE",
+            headers: {
+              "Authorization": `Bearer ${localStorage.getItem(TOKEN_KEY)}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ current_password: password }),
+          });
+          clearSession();
+          document.getElementById("delete-account-form").hidden = true;
+          document.getElementById("delete-account-toggle").hidden = true;
+          switchMode("login");
+          setMessage("Your account has been deactivated and personal details removed.", "success");
+        } catch (error) {
+          setMessage(error.message || "Account deletion failed.", "error");
+        } finally {
+          setLoading(button, false);
+        }
       }
 
       async function loadOrderHistory() {
@@ -1036,6 +1142,7 @@
         const email = document.getElementById("register-email").value.trim();
         const password = document.getElementById("register-password").value;
         const confirm = document.getElementById("register-confirm").value;
+        const consent = document.getElementById("register-consent").checked;
         const button = document.getElementById("register-submit");
 
         if (!email || !password) {
@@ -1050,13 +1157,22 @@
           setMessage("Passwords do not match.", "error");
           return;
         }
+        if (!consent) {
+          setMessage("Please agree to the Terms of Service and Privacy Policy to create an account.", "error");
+          document.getElementById("register-consent").focus();
+          return;
+        }
 
         setLoading(button, true, "Creating account...");
         try {
           await api("/auth/register", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ email, password }),
+            body: JSON.stringify({
+              email,
+              password,
+              consent_to_terms_and_privacy: consent,
+            }),
           });
 
           const session = await api("/auth/login", {
@@ -1102,6 +1218,19 @@
       document
         .getElementById("register-form")
         .addEventListener("submit", handleRegister);
+      document
+        .getElementById("delete-account-form")
+        .addEventListener("submit", handleAccountDeletion);
+      document.getElementById("delete-account-toggle").addEventListener("click", () => {
+        document.getElementById("delete-account-toggle").hidden = true;
+        document.getElementById("delete-account-form").hidden = false;
+        document.getElementById("delete-current-password").focus();
+      });
+      document.getElementById("delete-account-cancel").addEventListener("click", () => {
+        document.getElementById("delete-account-form").reset();
+        document.getElementById("delete-account-form").hidden = true;
+        document.getElementById("delete-account-toggle").hidden = false;
+      });
 
       document.getElementById("logout-btn").addEventListener("click", () => {
         clearSession();
