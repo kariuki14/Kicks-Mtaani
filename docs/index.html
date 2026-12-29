@@ -420,7 +420,7 @@
         </div>
       </div>
 
-      <div class="footer-bottom">
+        <div class="footer-bottom">
         <p class="footer-copy">© 2026 Kicks Mtaani. All rights reserved.</p>
         <ul class="footer-trust" aria-label="Payment and delivery options">
           <li class="trust-item">
@@ -434,6 +434,10 @@
             Nakuru delivery
           </li>
         </ul>
+      </div>
+
+      <div class="cookie-banner" style="margin: 24px 0; padding: 16px; background: #f8f9fa; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; color: var(--text-main); display: none;">
+        <span>We use cookies to improve your experience. <button class="btn btn-secondary btn-sm" onclick="acceptCookies()">Accept</button> <button class="btn btn-secondary btn-sm" onclick="rejectCookies()">Reject</button></span>
       </div>
     </footer>
 
@@ -556,7 +560,7 @@
       const API_URL = (() => {
         const { protocol, hostname, port, origin } = window.location;
         if (protocol === "file:") return "http://127.0.0.1:8001/api";
-        if (port === "5500") return `http://${hostname}:8001/api`; // local dev static server
+        if (port === "5500") return "https://kicks-mtaani-1.onrender.com/api"; // local develop frontend uses Render's dev API
         if (protocol === "http:") return `${origin}/api`; // Docker/nginx same-origin proxy
         return "https://api.kicksmtaanike.live/api";
       })();
@@ -1168,7 +1172,21 @@
           openCartDrawer();
         }
         loadProducts();
-      });
+
+        // Cookie consent banner control
+        function acceptCookies() {
+          document.querySelector('.cookie-banner').style.display = 'none';
+          localStorage.setItem('cookies_accepted', 'true');
+        }
+        function rejectCookies() {
+          document.querySelector('.cookie-banner').style.display = 'none';
+          localStorage.setItem('cookies_accepted', 'rejected');
+        }
+        // Hide banner if previously accepted/rejected
+        if (localStorage.getItem('cookies_accepted')) {
+          document.querySelector('.cookie-banner').style.display = 'none';
+        }
+      })();
     </script>
   </body>
 </html>

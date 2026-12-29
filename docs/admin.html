@@ -446,6 +446,12 @@
             placeholder="e.g. White/Navy/Orange"
           />
         </div>
+        <div class="form-group" style="grid-column: 1 / -1">
+          <label>
+            <input type="checkbox" id="consent-to-terms" required />
+            I agree to Terms of Service and Privacy Policy
+          </label>
+        </div>
       </div>
       <button
         class="btn btn-primary"
@@ -498,6 +504,17 @@
       <button class="btn btn-secondary" onclick="loadDashboard()">Refresh summary</button>
     </div>
 
+    <div class="form-section" style="margin-top: 40px; padding: 20px; border: 1px solid var(--border); background: var(--bg-surface);">
+      <h3 style="margin-bottom: 12px; color: var(--text-muted); font-size: 12px;">Trademark Disclaimer</h3>
+      <p style="color: var(--text-muted); font-size: 12px; line-height: 1.5;">
+        All brand names and trademarks are property of their respective owners. This site sells genuine authorized merchandise or aftermarket items. No affiliation or endorsement claimed.
+      </p>
+    </div>
+
+    <div class="cookie-banner" style="margin: 24px 0; padding: 16px; background: #f8f9fa; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; color: var(--text-main); display: none;">
+      <span>We use cookies to improve your experience. <button class="btn btn-secondary btn-sm" onclick="acceptCookies()">Accept</button> <button class="btn btn-secondary btn-sm" onclick="rejectCookies()">Reject</button></span>
+    </div>
+
     <div class="products-section orders-section">
       <h2>Orders</h2>
       <div class="order-tools">
@@ -545,7 +562,7 @@
       const API_URL = (() => {
         const { protocol, hostname, port, origin } = window.location;
         if (protocol === "file:") return "http://127.0.0.1:8001/api";
-        if (port === "5500") return `http://${hostname}:8001/api`; // local dev static server
+        if (port === "5500") return "https://kicks-mtaani-1.onrender.com/api"; // local develop frontend uses Render's dev API
         if (protocol === "http:") return `${origin}/api`; // Docker/nginx same-origin proxy
         return "https://api.kicksmtaanike.live/api";
       })();
@@ -703,7 +720,9 @@
                 ? `<span class="badge badge-red">Refund due</span><br><small>${escapeHtml(order.payment_reference || "")}</small>`
                 : order.payment_status === "refunded"
                   ? `<span class="badge">Refunded</span><br><small>${escapeHtml(order.payment_reference || "")}</small>`
-                  : '<span class="badge badge-red">Awaiting check</span>';
+                  : order.expires_at
+                    ? `<span class="badge badge-red">Awaiting check</span><br><small>Expires: ${new Date(order.expires_at).toLocaleString()}</small>`
+                    : `<span class="badge badge-red">Awaiting check</small>`;
             let actions = "—";
             if (order.status === "pending" && order.payment_status === "unpaid") {
               actions = `<button class="btn btn-primary" onclick="confirmManualPayment(${order.id})">Confirm M-Pesa</button> <button class="btn btn-danger" onclick="cancelAdminOrder(${order.id})">Cancel</button>`;
@@ -843,9 +862,14 @@
         const condition = document.getElementById("new-condition").value;
         const colorway = document.getElementById("new-colorway").value.trim();
         const imageFile = document.getElementById("new-image").files[0];
+        const consent = document.getElementById("consent-to-terms").checked;
 
         if (!name || isNaN(price) || price <= 0 || !Number.isInteger(stockQuantity) || stockQuantity < 0) {
           showToast("Enter a product name, positive price, and valid stock quantity", "error");
+          return;
+        }
+        if (!consent) {
+          showToast("You must agree to Terms of Service and Privacy Policy", "error");
           return;
         }
 
@@ -1059,6 +1083,20 @@
       loadOrders();
       loadDashboard();
       loadReviews();
+
+      // Cookie consent banner control
+      function acceptCookies() {
+        document.querySelector('.cookie-banner').style.display = 'none';
+        localStorage.setItem('cookies_accepted', 'true');
+      }
+      function rejectCookies() {
+        document.querySelector('.cookie-banner').style.display = 'none';
+        localStorage.setItem('cookies_accepted', 'rejected');
+      }
+      // Hide banner if previously accepted/rejected
+      if (localStorage.getItem('cookies_accepted')) {
+        document.querySelector('.cookie-banner').style.display = 'none';
+      }
     </script>
   </body>
 </html>

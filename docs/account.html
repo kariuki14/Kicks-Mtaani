@@ -769,7 +769,7 @@
       const API_URL = (() => {
         const { protocol, hostname, port, origin } = window.location;
         if (protocol === "file:") return "http://127.0.0.1:8001/api";
-        if (port === "5500") return `http://${hostname}:8001/api`; // local dev static server
+        if (port === "5500") return "https://kicks-mtaani-1.onrender.com/api"; // local develop frontend uses Render's dev API
         if (protocol === "http:") return `${origin}/api`; // Docker/nginx same-origin proxy
         return "https://api.kicksmtaanike.live/api";
       })();

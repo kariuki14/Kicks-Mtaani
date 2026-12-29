@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, EmailStr, ConfigDict, field_validator
+from pydantic import BaseModel, Field, EmailStr, validator
 from typing import Literal, Optional
 from decimal import Decimal
 from datetime import datetime
@@ -57,7 +57,8 @@ class ProductResponse(ProductBase):
     review_count: int = 0
     stock_quantity: int = 0
 
-    model_config = ConfigDict(from_attributes=True)
+    class Config:
+        from_attributes = True
 
 
 class ReviewCreate(BaseModel):
@@ -72,7 +73,8 @@ class ReviewResponse(BaseModel):
     rating: int
     comment: Optional[str] = None
     created_at: Optional[datetime] = None
-    model_config = ConfigDict(from_attributes=True)
+    class Config:
+        from_attributes = True
 
 
 class OrderItemCreate(BaseModel):
@@ -85,7 +87,8 @@ class OrderCreate(BaseModel):
     phone: str = Field(..., min_length=7, max_length=32)
     delivery_address: str = Field(..., min_length=3, max_length=500)
     notes: Optional[str] = Field(None, max_length=1000)
-    items: list[OrderItemCreate] = Field(..., min_length=1, max_length=30)
+    items: list[OrderItemCreate] = Field(...)
+    payment_reference: Optional[str] = Field(None, max_length=32, pattern=r"^[A-Za-z0-9]+$")
 
 
 class PaymentConfirmation(BaseModel):
@@ -114,9 +117,13 @@ class UserCreate(UserBase):
         max_length=72,
         description="Password must be between 8 and 72 characters",
     )
+    consent_to_terms_and_privacy: bool = Field(
+        ...,
+        description="Must agree to Terms of Service and Privacy Policy",
+    )
     role: Optional[str] = Field("customer", pattern="^(customer|admin)$")
+    @validator("password")
 
-    @field_validator("password")
     @classmethod
     def _password_within_bcrypt_byte_limit(cls, value: str) -> str:
         # bcrypt truncates at 72 *bytes*; reject longer UTF-8 passwords here
@@ -137,7 +144,8 @@ class UserResponse(UserBase):
     is_active: bool
     created_at: Optional[datetime] = None
 
-    model_config = ConfigDict(from_attributes=True)
+    class Config:
+        from_attributes = True
 
 
 class Token(BaseModel):
