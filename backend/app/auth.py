@@ -213,7 +213,24 @@ def _link_clerk_user(db: Session, clerk_user_id: str) -> Optional[User]:
         response.raise_for_status()
         identity = response.json()
     except requests.RequestException as exc:
-        logger.warning("Could not load Clerk user %s: %s", clerk_user_id, type(exc).__name__)
+        response = getattr(exc, "response", None)
+        if response is not None:
+            error_codes = []
+            try:
+                error_codes = [
+                    item.get("code")
+                    for item in response.json().get("errors", [])
+                    if isinstance(item, dict) and item.get("code")
+                ]
+            except (ValueError, AttributeError):
+                pass
+            logger.warning(
+                "Clerk user lookup failed (status=%s, codes=%s)",
+                response.status_code,
+                error_codes,
+            )
+        else:
+            logger.warning("Clerk user lookup failed (%s)", type(exc).__name__)
         raise HTTPException(status_code=502, detail="Could not load your Clerk profile")
 
     primary_id = identity.get("primary_email_address_id")
