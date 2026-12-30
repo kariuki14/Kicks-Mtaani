@@ -34,6 +34,7 @@
 
     <link rel="icon" type="image/svg+xml" href="images/kicks-mtaani-favicon.svg?v=3" />
     <link rel="icon" type="image/png" sizes="72x72" href="images/kicks-mtaani-favicon.png?v=3" />
+    <script src="clerk-config.js?v=1"></script>
     <link rel="apple-touch-icon" href="images/kicks-mtaani-favicon.png?v=3" />
 
     <script type="application/ld+json">
@@ -569,7 +570,7 @@
       const API_URL = (() => {
         const { protocol, hostname, port, origin } = window.location;
         if (protocol === "file:") return "http://127.0.0.1:8001/api";
-        if (port === "5500") return "https://kicks-mtaani-1.onrender.com/api"; // local develop frontend uses Render's dev API
+        if (port === "5500") return "http://127.0.0.1:8001/api"; // local frontend uses the local feature-branch backend
         if (protocol === "http:") return `${origin}/api`; // Docker/nginx same-origin proxy
         return "https://api.kicksmtaanike.live/api";
       })();
@@ -778,7 +779,7 @@
 
       async function checkoutViaWhatsApp() {
         if (cart.length === 0) return;
-        const token = localStorage.getItem("kicks_customer_token");
+        const token = await window.getKicksToken?.();
         if (!token) {
           alert("Sign in or create an account to place an order. Your cart will be saved.");
           window.location.href = "account.html?return=checkout";
@@ -984,7 +985,7 @@
         } catch { list.textContent = "Reviews could not be loaded."; }
         document.getElementById("review-form").onsubmit = async event => {
           event.preventDefault();
-          const token = localStorage.getItem("kicks_customer_token");
+          const token = await window.getKicksToken?.();
           if (!token) { list.textContent = "Sign in from the Account page to leave a review."; return; }
           const response = await fetch(`${API_URL}/products/${productId}/reviews`, {method:"POST",headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`},body:JSON.stringify({rating:Number(document.getElementById("review-rating").value),comment:document.getElementById("review-comment").value.trim() || null})});
           if (response.ok) { document.getElementById("review-comment").value=""; await loadReviews(productId); }

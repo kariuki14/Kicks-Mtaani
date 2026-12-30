@@ -258,50 +258,16 @@ def register_user(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
-    """Register a new user account."""
-    _check_rate_limit(request, max_requests=10, scope="register")
-    if not user_in.consent_to_terms_and_privacy:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="You must agree to the Terms of Service and Privacy Policy to register"
-        )
-    existing_user = db.query(User).filter(User.email == user_in.email.lower()).first()
-    if existing_user:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="A user with this email already exists"
-        )
-
-    # SECURITY FIX: Disabled auto-admin to prevent privilege escalation attacks
-    # Admin users must be created manually via database or secure seed script
-    assigned_role = "customer"  # Always assign customer role on registration
-
-    new_user = User(
-        email=user_in.email.lower(),
-        hashed_password=get_password_hash(user_in.password),
-        role=assigned_role,
-        is_active=True,
-    )
-    db.add(new_user)
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="A user with this email already exists"
-        )
-    db.refresh(new_user)
-    background_tasks.add_task(_send_welcome_email, new_user.email)
-    return new_user
+    """Customer registration is handled by Clerk email verification."""
+    raise HTTPException(status_code=410, detail="Customer registration now uses Clerk. Sign up from the account page.")
 
 
 @router.post("/auth/login", response_model=Token)
 def login_user(login_data: UserLogin, request: Request, db: Session = Depends(get_db)):
-    """Authenticate with email & password to receive a JWT access token."""
+    """Keep password JWT login for manually provisioned administrators only."""
     _check_rate_limit(request, max_requests=15, scope="login")
     user = db.query(User).filter(User.email == login_data.email.lower()).first()
-    if not user or not verify_password(login_data.password, user.hashed_password):
+    if not user or user.role != "admin" or not user.hashed_password or not verify_password(login_data.password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
@@ -378,7 +344,7 @@ def _anonymize_customer_data(db: Session, user: User) -> None:
     )
 
     user.email = f"deleted-{uuid.uuid4().hex}@example.invalid"
-    user.hashed_password = get_password_hash(uuid.uuid4().hex)
+    user.hashed_password = None
     user.is_active = False
 
 
@@ -405,12 +371,21 @@ def delete_current_customer_account(
     )
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    if not verify_password(deletion.current_password, user.hashed_password):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Password confirmation failed",
-        )
-
+    if user.clerk_user_id:
+        clerk_secret = _env_clean("CLERK_SECRET_KEY")
+        if not clerk_secret:
+            raise HTTPException(status_code=503, detail="Clerk account deletion is not configured")
+        try:
+            response = requests.delete(
+                f"https://api.clerk.com/v1/users/{user.clerk_user_id}",
+                headers={"Authorization": f"Bearer {clerk_secret}"},
+                timeout=5,
+            )
+            if response.status_code != 404:
+                response.raise_for_status()
+        except requests.RequestException as exc:
+            logger.warning("Could not delete Clerk identity %s: %s", user.clerk_user_id, type(exc).__name__)
+            raise HTTPException(status_code=502, detail="Could not remove your sign-in account. Please try again.")
     try:
         _anonymize_customer_data(db, user)
         db.commit()

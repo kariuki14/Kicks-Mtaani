@@ -4,7 +4,8 @@ import logging
 import time
 import bcrypt
 import jwt
-from jwt import PyJWTError
+import requests
+from jwt import PyJWTError, PyJWKClient
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 from fastapi import Security, HTTPException, Depends, Request, status
@@ -156,15 +157,16 @@ def get_current_user(
             detail="Authentication required",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    payload = decode_access_token(token)
-    email: Optional[str] = payload.get("sub")
-    if not email:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid authentication token payload",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    user = db.query(User).filter(User.email == email).first()
+    try:
+        payload = decode_access_token(token)
+        email: Optional[str] = payload.get("sub")
+        user = db.query(User).filter(User.email == email).first() if email else None
+    except HTTPException:
+        payload = _decode_clerk_session(token)
+        clerk_user_id = payload["sub"]
+        user = db.query(User).filter(User.clerk_user_id == clerk_user_id).first()
+        if not user:
+            user = _link_clerk_user(db, clerk_user_id)
     if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -176,6 +178,66 @@ def get_current_user(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User account is deactivated"
         )
+    return user
+
+
+def _decode_clerk_session(token: str) -> dict:
+    """Verify a Clerk session token using this instance's published JWKS."""
+    jwks_url = (os.getenv("CLERK_JWKS_URL") or "").strip()
+    issuer = (os.getenv("CLERK_ISSUER") or "").strip().rstrip("/")
+    parties = {value.strip() for value in (os.getenv("CLERK_AUTHORIZED_PARTIES") or "").split(",") if value.strip()}
+    if not jwks_url or not issuer or not parties:
+        raise HTTPException(status_code=503, detail="Clerk authentication is not configured")
+    try:
+        signing_key = PyJWKClient(jwks_url, timeout=5).get_signing_key_from_jwt(token).key
+        payload = jwt.decode(token, signing_key, algorithms=["RS256"], issuer=issuer, options={"require": ["exp", "sub", "azp"]})
+        if payload.get("azp") not in parties:
+            raise PyJWTError("Unauthorized party")
+        return payload
+    except (PyJWTError, requests.RequestException, Exception) as exc:
+        logger.info("Clerk session verification failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not validate credentials", headers={"WWW-Authenticate": "Bearer"})
+
+
+def _link_clerk_user(db: Session, clerk_user_id: str) -> Optional[User]:
+    """Link a verified Clerk identity to an existing account or create a customer."""
+    secret = (os.getenv("CLERK_SECRET_KEY") or "").strip()
+    if not secret:
+        raise HTTPException(status_code=503, detail="Clerk authentication is not configured")
+    try:
+        response = requests.get(
+            f"https://api.clerk.com/v1/users/{clerk_user_id}",
+            headers={"Authorization": f"Bearer {secret}"},
+            timeout=5,
+        )
+        response.raise_for_status()
+        identity = response.json()
+    except requests.RequestException as exc:
+        logger.warning("Could not load Clerk user %s: %s", clerk_user_id, type(exc).__name__)
+        raise HTTPException(status_code=502, detail="Could not load your Clerk profile")
+
+    primary_id = identity.get("primary_email_address_id")
+    email = next((item.get("email_address", "").strip().lower() for item in identity.get("email_addresses", []) if item.get("id") == primary_id and item.get("verification", {}).get("status") == "verified"), "")
+    if not email:
+        raise HTTPException(status_code=403, detail="Verify your email address in Clerk before continuing")
+
+    user = db.query(User).filter(User.email == email).with_for_update().first()
+    if user and user.clerk_user_id and user.clerk_user_id != clerk_user_id:
+        raise HTTPException(status_code=409, detail="This email is already linked to another sign-in account")
+    if not user:
+        user = User(email=email, role="customer", is_active=True)
+        db.add(user)
+    user.clerk_user_id = clerk_user_id
+    if user.role == "customer":
+        user.hashed_password = None
+    try:
+        db.commit()
+        db.refresh(user)
+    except Exception:
+        db.rollback()
+        user = db.query(User).filter(User.clerk_user_id == clerk_user_id).first()
+        if not user:
+            raise
     return user
 
 

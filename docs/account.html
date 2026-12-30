@@ -9,6 +9,7 @@
     <meta name="robots" content="noindex, nofollow" />
     <title>Account — Kicks Mtaani</title>
     <link rel="stylesheet" href="style.css?v=18" />
+    <script src="clerk-config.js?v=1"></script>
     <style>
       .account-main {
         max-width: 1120px;
@@ -675,6 +676,7 @@
           </div>
 
           <div id="auth-message" class="auth-message" role="alert" hidden></div>
+          <div id="clerk-sign-in" class="auth-panel active" aria-label="Sign in or create an account"></div>
 
           <div
             id="panel-login"
@@ -854,8 +856,7 @@
               <form class="account-delete-form" id="delete-account-form" hidden>
                 <h3 id="delete-account-title">Delete your account</h3>
                 <p>Your sign-in will be disabled and your profile contact details removed. Reviews will be deleted. Unpaid pending orders will be cancelled. Order records will remain with your personal delivery and contact details and payment reference removed.</p>
-                <label for="delete-current-password">Confirm your password</label>
-                <input id="delete-current-password" name="current_password" type="password" autocomplete="current-password" maxlength="72" required />
+                <p>Confirm deletion from your signed-in Clerk session.</p>
                 <label class="account-delete-confirm">
                   <input id="delete-account-confirm" type="checkbox" required />
                   <span>I understand this action cannot be undone.</span>
@@ -869,7 +870,7 @@
           </div>
 
           <p class="account-footnote" data-anim style="--anim-delay:0.76s">
-            By continuing you agree to shop fairly and keep your account secure.
+            By signing in or creating an account, you agree to our <a href="terms.html">Terms of Service</a> and <a href="privacy.html">Privacy Policy</a>.
           </p>
         </div>
       </section>
@@ -883,7 +884,7 @@
       const API_URL = (() => {
         const { protocol, hostname, port, origin } = window.location;
         if (protocol === "file:") return "http://127.0.0.1:8001/api";
-        if (port === "5500") return "https://kicks-mtaani-1.onrender.com/api"; // local develop frontend uses Render's dev API
+        if (port === "5500") return "http://127.0.0.1:8001/api"; // local frontend uses the local feature-branch backend
         if (protocol === "http:") return `${origin}/api`; // Docker/nginx same-origin proxy
         return "https://api.kicksmtaanike.live/api";
       })();
@@ -929,7 +930,10 @@
       }
 
       async function api(path, options = {}) {
-        const res = await fetch(`${API_URL}${path}`, options);
+        const headers = { ...(options.headers || {}) };
+        const token = await window.getKicksToken?.();
+        if (token) headers.Authorization = `Bearer ${token}`;
+        const res = await fetch(`${API_URL}${path}`, { ...options, headers });
         let data = null;
         try {
           data = await res.json();
@@ -982,7 +986,7 @@
         panels.register.classList.toggle("active", isRegister);
         panels.account.classList.toggle("active", isAccount);
 
-        authTabs.hidden = isAccount;
+        authTabs.hidden = true;
         authFootnote.hidden = isAccount;
 
         // Update heading above tabs to match Figma
@@ -1053,15 +1057,7 @@
 
       async function handleAccountDeletion(event) {
         event.preventDefault();
-        const passwordInput = document.getElementById("delete-current-password");
         const button = document.getElementById("delete-account-submit");
-        const password = passwordInput.value;
-        if (!password) {
-          setMessage("Enter your current password to confirm account deletion.", "error");
-          passwordInput.focus();
-          return;
-        }
-
         setLoading(button, true, "Deleting account...");
         try {
           await api("/auth/me", {
@@ -1070,7 +1066,7 @@
               "Authorization": `Bearer ${localStorage.getItem(TOKEN_KEY)}`,
               "Content-Type": "application/json",
             },
-            body: JSON.stringify({ current_password: password }),
+            body: JSON.stringify({}),
           });
           clearSession();
           document.getElementById("delete-account-form").hidden = true;
@@ -1086,7 +1082,7 @@
 
       async function loadOrderHistory() {
         const container = document.getElementById("orders-list");
-        const token = localStorage.getItem(TOKEN_KEY);
+        const token = await window.getKicksToken?.();
         if (!token) return;
         container.innerHTML = '<div class="orders-empty">Loading your orders…</div>';
         try {
@@ -1127,7 +1123,7 @@
       }
 
       async function loadProfile() {
-        const token = localStorage.getItem(TOKEN_KEY);
+        const token = await window.getKicksToken?.();
         if (!token) {
           switchMode("login");
           return;
@@ -1266,7 +1262,6 @@
       document.getElementById("delete-account-toggle").addEventListener("click", () => {
         document.getElementById("delete-account-toggle").hidden = true;
         document.getElementById("delete-account-form").hidden = false;
-        document.getElementById("delete-current-password").focus();
       });
       document.getElementById("delete-account-cancel").addEventListener("click", () => {
         document.getElementById("delete-account-form").reset();
@@ -1275,16 +1270,49 @@
       });
 
       document.getElementById("logout-btn").addEventListener("click", () => {
-        clearSession();
-        switchMode("login");
-        setMessage("You have been logged out.", "success");
+        window.KICKS_CLERK_READY?.then(async (clerk) => {
+          if (clerk?.signOut) await clerk.signOut();
+          clearSession();
+          switchMode("login");
+          setMessage("You have been logged out.", "success");
+        });
       });
 
-      if (window.location.hash === "#register") {
-        switchMode("register");
-      } else {
-        loadProfile();
-      }
+      authTabs.hidden = true;
+      document.querySelectorAll("#panel-login > form, #panel-login .auth-switch, #panel-register").forEach((element) => { element.hidden = true; });
+      window.KICKS_CLERK_READY.then(async (clerk) => {
+        if (!clerk) {
+          switchMode("login");
+          setMessage("Sign-in is being configured. Please try again shortly.", "error");
+          return;
+        }
+        if (!clerk.isSignedIn) {
+          clerk.mountSignIn(document.getElementById("clerk-sign-in"), {
+            forceRedirectUrl: window.location.href,
+          });
+        }
+        if (clerk.isSignedIn && clerk.session) {
+          const token = await clerk.session.getToken();
+          if (token) storeSession(token, clerk.user?.primaryEmailAddress?.emailAddress);
+          await loadProfile();
+        } else {
+          clearSession();
+          switchMode("login");
+        }
+        clerk.addListener(async ({ session, user }) => {
+          if (!session) {
+            clearSession();
+            switchMode("login");
+            return;
+          }
+          const token = await session.getToken();
+          if (token) storeSession(token, user?.primaryEmailAddress?.emailAddress);
+          await loadProfile();
+        });
+      }).catch(() => {
+        switchMode("login");
+        setMessage("Could not load secure sign-in. Refresh the page to try again.", "error");
+      });
     </script>
   </body>
 </html>
