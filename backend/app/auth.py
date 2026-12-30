@@ -194,8 +194,8 @@ def _decode_clerk_session(token: str) -> dict:
         if payload.get("azp") not in parties:
             raise PyJWTError("Unauthorized party")
         return payload
-    except (PyJWTError, requests.RequestException, Exception) as exc:
-        logger.info("Clerk session verification failed: %s", type(exc).__name__)
+    except Exception as exc:
+        logger.warning("Clerk session verification failed (%s)", type(exc).__name__)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not validate credentials", headers={"WWW-Authenticate": "Bearer"})
 
 

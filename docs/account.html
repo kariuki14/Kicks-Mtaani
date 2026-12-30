@@ -1052,6 +1052,17 @@
         loadOrderHistory();
       }
 
+      function mountClerkSignIn(clerk) {
+        const node = document.getElementById("clerk-sign-in");
+        if (!clerk || !node) return;
+        try {
+          clerk.unmountSignIn(node);
+        } catch {
+          // The component may not have been mounted yet.
+        }
+        clerk.mountSignIn(node, { forceRedirectUrl: window.location.href });
+      }
+
       async function handleAccountDeletion(event) {
         event.preventDefault();
         const button = document.getElementById("delete-account-submit");
@@ -1134,7 +1145,24 @@
         } catch (error) {
           clearSession();
           switchMode("login");
-          if (error.status !== 401) {
+          if (error.status === 401) {
+            const clerk = await window.KICKS_CLERK_READY.catch(() => null);
+            if (clerk?.isSignedIn) {
+              try {
+                await clerk.signOut();
+              } catch {
+                // The rejected API session should still return to the sign-in UI.
+              }
+            }
+            if (clerk) {
+              try {
+                mountClerkSignIn(clerk);
+              } catch (mountError) {
+                console.error("Could not remount Clerk sign-in", mountError);
+              }
+            }
+            setMessage("Your sign-in session could not be verified. Please sign in again.", "error");
+          } else {
             setMessage(
               "Could not restore your session. Please log in again.",
               "error",
@@ -1284,9 +1312,7 @@
           return;
         }
         if (!clerk.isSignedIn) {
-          clerk.mountSignIn(document.getElementById("clerk-sign-in"), {
-            forceRedirectUrl: window.location.href,
-          });
+          mountClerkSignIn(clerk);
         }
         if (clerk.isSignedIn && clerk.session) {
           const token = await clerk.session.getToken();
