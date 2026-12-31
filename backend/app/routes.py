@@ -585,54 +585,6 @@ def get_payment_instructions():
     }
 
 
-@router.post("/mpesa/webhook")
-async def mpesa_webhook(request: Request, db: Session = Depends(get_db)):
-    """Receive M-Pesa C2B payment callbacks."""
-    body = await request.json()
-    body_body = body.get("Body", {})
-    stkpush = body_body.get("stkpush", {})
-    result_code = stkpush.get("ResultCode")
-    checkout_request_id = stkpush.get("CheckoutRequestID")
-    mpesa_receipt_number = stkpush.get("MpesaReceiptNumber")
-    phone = stkpush.get("PhoneNumber")
-
-    if result_code != 0:
-        return {"status": "failed", "reason": "Payment failed or cancelled"}
-
-    if not checkout_request_id:
-        return {"status": "error", "reason": "Missing CheckoutRequestID"}
-
-    # Reject duplicate callbacks
-    existing = db.query(Order).filter(Order.payment_reference == checkout_request_id).first()
-    if existing and existing.payment_status == "paid":
-        return {"status": "success", "order_id": existing.id}
-
-    # Find order by CheckoutRequestID (stored as payment_reference) or phone
-    order = db.query(Order).filter(
-        (Order.payment_reference == checkout_request_id) | (Order.phone == phone)
-    ).first()
-
-    if not order:
-        return {"status": "error", "reason": "Order not found"}
-
-    if order.payment_status == "paid":
-        return {"status": "success", "order_id": order.id}
-
-    # Update order: paid & confirmed
-    order.payment_status = "paid"
-    order.status = "confirmed"
-    order.payment_reference = mpesa_receipt_number
-    order.paid_at = datetime.now(timezone.utc)
-
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        return {"status": "error", "reason": "Duplicate reference recorded"}
-
-    return {"status": "success", "order_id": order.id}
-
-
 @router.get("/mpesa/status/{order_id}")
 def mpesa_status(order_id: int, db: Session = Depends(get_db)):
     """Customer-facing endpoint to check order payment status."""
