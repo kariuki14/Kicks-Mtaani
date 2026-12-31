@@ -29,6 +29,7 @@ sys.path.insert(0, str(BACKEND_DIR))
 
 from app.database import Base, SessionLocal, engine  # noqa: E402
 from app.auth import create_access_token  # noqa: E402
+from app.client_ip import get_client_ip  # noqa: E402
 from app.models import Product, User  # noqa: E402
 
 Base.metadata.create_all(engine)
@@ -259,6 +260,35 @@ class HealthDetailsTests(ApiTestCase):
         self.assertEqual(body["database"], "ok")
         # Tests pin Cloudinary env vars empty, so this must be False here.
         self.assertFalse(body["cloudinary_configured"])
+
+
+class ClientIpTests(unittest.TestCase):
+    def test_cloudflare_client_ip_is_used_instead_of_forwarded_for(self):
+        from starlette.requests import Request
+
+        request = Request(
+            {
+                "type": "http",
+                "headers": [
+                    (b"cf-connecting-ip", b"203.0.113.42"),
+                    (b"x-forwarded-for", b"198.51.100.99"),
+                ],
+                "client": ("10.0.0.5", 12345),
+            }
+        )
+        self.assertEqual(get_client_ip(request), "203.0.113.42")
+
+    def test_forwarded_for_is_ignored_without_cloudflare_client_ip(self):
+        from starlette.requests import Request
+
+        request = Request(
+            {
+                "type": "http",
+                "headers": [(b"x-forwarded-for", b"198.51.100.99")],
+                "client": ("10.0.0.5", 12345),
+            }
+        )
+        self.assertEqual(get_client_ip(request), "10.0.0.5")
 
 
 if __name__ == "__main__":

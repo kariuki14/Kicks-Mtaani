@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session, selectinload
 from sqlalchemy import func, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
+from app.client_ip import get_client_ip
 from app.database import get_db
 from app.models import Product, User, Review, Order, OrderItem
 from app.order_expiry import expire_unpaid_orders
@@ -192,7 +193,7 @@ def _check_rate_limit(
     max_requests: int = RATE_LIMIT_MAX,
     scope: str = "default",
 ) -> None:
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     key = f"{scope}:{client_ip}"
     now = time.time()
     with _rate_lock:
@@ -850,7 +851,7 @@ def confirm_manual_payment(
     logger.info(
         "Payment confirmed by admin: order=%s admin_ip=%s",
         order.id,
-        request.client.host if request.client else "unknown",
+        get_client_ip(request),
     )
     try:
         db.commit()
@@ -895,7 +896,7 @@ def resolve_late_payment(
         logger.info(
             "Late payment refund recorded by admin: order=%s admin_ip=%s",
             order.id,
-            request.client.host if request.client else "unknown",
+            get_client_ip(request),
         )
         try:
             db.commit()
@@ -945,7 +946,7 @@ def resolve_late_payment(
     logger.info(
         "Late payment re-reserved by admin: order=%s admin_ip=%s",
         order.id,
-        request.client.host if request.client else "unknown",
+        get_client_ip(request),
     )
     try:
         db.commit()
@@ -973,7 +974,7 @@ def mark_late_payment_refunded(
     logger.info(
         "Order marked refunded by admin: order=%s admin_ip=%s",
         order.id,
-        request.client.host if request.client else "unknown",
+        get_client_ip(request),
     )
     db.commit()
     return {"order_number": order.order_number, "payment_status": order.payment_status, "status": order.status}
