@@ -14,6 +14,7 @@ from fastapi.security.api_key import APIKeyHeader
 from sqlalchemy.orm import Session
 from dotenv import load_dotenv
 
+from app.client_ip import get_client_ip
 from app.database import get_db
 from app.models import User
 
@@ -283,7 +284,7 @@ def verify_admin_access(
     Unified admin verification: accepts EITHER a valid Admin API Key OR an Admin JWT Bearer Token.
     The database is the only source of truth for the role, never the token's own claim.
     """
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     _check_admin_lockout(client_ip)
 
     # 1. Try API Key
