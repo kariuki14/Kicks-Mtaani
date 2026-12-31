@@ -28,7 +28,8 @@ for _key in ("CLOUDINARY_URL", "CLOUDINARY_CLOUD_NAME", "CLOUDINARY_API_KEY", "C
 sys.path.insert(0, str(BACKEND_DIR))
 
 from app.database import Base, SessionLocal, engine  # noqa: E402
-from app.models import Product  # noqa: E402
+from app.auth import create_access_token  # noqa: E402
+from app.models import Product, User  # noqa: E402
 
 Base.metadata.create_all(engine)
 
@@ -80,15 +81,18 @@ class ApiTestCase(unittest.TestCase):
 
     def make_customer(self):
         email = f"buyer-{uuid.uuid4().hex[:8]}@example.com"
-        res = self.client.post(
-            "/api/auth/register", json={"email": email, "password": "password123"}
-        )
-        self.assertEqual(res.status_code, 201, res.text)
-        res = self.client.post(
-            "/api/auth/login", json={"email": email, "password": "password123"}
-        )
-        self.assertEqual(res.status_code, 200, res.text)
-        return {"Authorization": f"Bearer {res.json()['access_token']}"}
+        db = SessionLocal()
+        try:
+            user = User(email=email, role="customer", is_active=True)
+            db.add(user)
+            db.commit()
+            db.refresh(user)
+            token = create_access_token(
+                {"sub": email, "role": "customer", "user_id": user.id}
+            )
+            return {"Authorization": f"Bearer {token}"}
+        finally:
+            db.close()
 
     def place_order(self, headers, product_id, quantity=1):
         return self.client.post(
@@ -202,11 +206,24 @@ class OrderPaymentTests(ApiTestCase):
         self.assertEqual(res.status_code, 200, res.text)
         self.assertEqual(self.stock_of(product_id), 1)
 
-    def test_duplicate_registration_is_400_not_500(self):
-        email = f"dup-{uuid.uuid4().hex[:8]}@example.com"
-        payload = {"email": email, "password": "password123"}
-        self.assertEqual(self.client.post("/api/auth/register", json=payload).status_code, 201)
-        self.assertEqual(self.client.post("/api/auth/register", json=payload).status_code, 400)
+    def test_customer_registration_uses_clerk(self):
+        response = self.client.post(
+            "/api/auth/register",
+            json={
+                "email": "buyer@example.com",
+                "password": "password123",
+                "consent_to_terms_and_privacy": True,
+            },
+        )
+        self.assertEqual(response.status_code, 410, response.text)
+        self.assertIn("Clerk", response.json()["detail"])
+
+    def test_unverified_mpesa_webhook_is_not_registered(self):
+        response = self.client.post(
+            "/api/mpesa/webhook",
+            json={"Body": {"stkpush": {"ResultCode": 0, "PhoneNumber": "+254700000000"}}},
+        )
+        self.assertEqual(response.status_code, 404, response.text)
 
 
 class AdminLockoutTests(ApiTestCase):
