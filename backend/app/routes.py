@@ -64,6 +64,7 @@ def _send_welcome_email(recipient: str) -> None:
             json={
                 "from": "Kicks Mtaani <hello@mail.kicksmtaanike.live>",
                 "to": [recipient],
+                "reply_to": "support@kicksmtaanike.live",
                 "template": {"id": template_id, "variables": {}},
             },
             timeout=5,
@@ -585,25 +586,6 @@ def get_payment_instructions():
         "verified_automatically": False,
     }
 
-
-@router.get("/mpesa/status/{order_id}")
-def mpesa_status(order_id: int, db: Session = Depends(get_db)):
-    """Customer-facing endpoint to check order payment status."""
-    order = db.query(Order).filter(Order.id == order_id).first()
-    if not order:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
-
-    return {
-        "order_number": order.order_number,
-        "status": order.status,
-        "payment_status": order.payment_status,
-        "expires_at": order.expires_at.isoformat() if order.expires_at else None,
-        "paid_at": order.paid_at.isoformat() if order.paid_at else None,
-        "payment_reference": order.payment_reference,
-        "total": float(order.total) if order.total else 0.0,
-    }
-
-
 @router.post("/orders", status_code=status.HTTP_201_CREATED)
 def create_order(
     order_in: OrderCreate,
@@ -650,7 +632,6 @@ def create_order(
         status="pending",
         expires_at=datetime.now(timezone.utc).replace(microsecond=0) + timedelta(minutes=45),
         total=0,
-        payment_reference=order_in.payment_reference,
     )
     total = 0
     try:

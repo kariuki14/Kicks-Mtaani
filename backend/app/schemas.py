@@ -88,7 +88,6 @@ class OrderCreate(BaseModel):
     delivery_address: str = Field(..., min_length=3, max_length=500)
     notes: Optional[str] = Field(None, max_length=1000)
     items: list[OrderItemCreate] = Field(...)
-    payment_reference: Optional[str] = Field(None, max_length=32, pattern=r"^[A-Za-z0-9]+$")
 
 
 class PaymentConfirmation(BaseModel):
