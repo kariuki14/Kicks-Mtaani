@@ -1329,6 +1329,48 @@ footer {
   margin: 0 0 2px;
 }
 
+.footer-disclosure {
+  width: 100%;
+}
+
+.footer-disclosure > summary {
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  list-style: none;
+  cursor: pointer;
+  transition: color 0.2s ease;
+}
+
+.footer-disclosure > summary:hover,
+.footer-disclosure > summary:focus-visible {
+  color: var(--wa-green);
+}
+
+.footer-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.footer-disclosure-content {
+  display: block;
+  margin-top: 14px;
+}
+
+.footer-disclosure-content .footer-nav a {
+  padding: 5px 8px;
+  border-radius: 5px;
+}
+
+.footer-disclosure-content .footer-nav a:hover,
+.footer-disclosure-content .footer-nav a:focus-visible {
+  background: #27272a;
+  color: #ffffff;
+  text-decoration: none;
+  transform: translateX(3px);
+}
+
 /* Footer designed logo */
 .footer-logo-wrap {
   display: flex;
@@ -1604,27 +1646,78 @@ footer {
 }
 
 @media (max-width: 480px) {
-  /* Col 1 (brand) stays full-width; Cols 2+3 sit side-by-side */
+  /* Footer sections become compact, full-width disclosure rows on mobile. */
   .footer-content {
-    grid-template-columns: 1fr 1fr;
-    gap: 20px 16px;
+    grid-template-columns: 1fr;
+    gap: 0;
+    padding: 22px 20px 18px;
   }
 
   .footer-brand-col {
     grid-column: 1 / -1;
   }
 
-  /* Col 4 (Visit & Contact) also full-width */
-  .footer-col:nth-child(4) {
+  .footer-disclosure-col {
     grid-column: 1 / -1;
+    gap: 0;
+    border-top: 1px solid #27272a;
+  }
+
+  .footer-disclosure > summary {
+    position: relative;
+    padding: 14px 28px 14px 0;
+    font-size: 11px;
+    letter-spacing: 0.08em;
+  }
+
+  .footer-disclosure > summary::after {
+    content: "";
+    position: absolute;
+    right: 3px;
+    top: 50%;
+    width: 8px;
+    height: 8px;
+    border-right: 1.5px solid #a1a1aa;
+    border-bottom: 1.5px solid #a1a1aa;
+    transform: translateY(-70%) rotate(45deg);
+    transition: transform 0.2s ease;
+  }
+
+  .footer-disclosure[open] > summary::after {
+    transform: translateY(-25%) rotate(225deg);
+  }
+
+  .footer-disclosure-content {
+    display: none;
+    margin: 0;
+    padding: 0 0 14px;
+  }
+
+  .footer-disclosure[open] > .footer-disclosure-content {
+    display: block;
   }
 
   /* Ensure footer nav links have adequate touch targets */
   .footer-nav a {
-    padding: 6px 0;
-    min-height: 40px;
+    padding: 4px 0;
+    min-height: 34px;
     display: flex;
     align-items: center;
+  }
+
+  .footer-nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 2px 12px;
+    width: 100%;
+  }
+
+  .footer-contact-list {
+    gap: 9px;
+  }
+
+  .footer-payment {
+    margin-top: 8px;
   }
 
   /* Hide the in-footer WhatsApp pill on mobile — floating btn handles it */
@@ -1635,7 +1728,8 @@ footer {
   .footer-bottom {
     align-items: center;
     text-align: center;
-    padding-right: clamp(24px, 4vw, 48px);
+    gap: 8px;
+    padding: 12px 20px 14px;
   }
 }
 
