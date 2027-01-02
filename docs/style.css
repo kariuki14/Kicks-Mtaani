@@ -1604,10 +1604,11 @@ footer {
 }
 
 @media (max-width: 480px) {
-  /* Col 1 (brand) stays full-width; Cols 2+3 sit side-by-side */
+  /* Keep the mobile footer compact while preserving every destination. */
   .footer-content {
     grid-template-columns: 1fr 1fr;
-    gap: 20px 16px;
+    gap: 16px 14px;
+    padding: 22px 20px 18px;
   }
 
   .footer-brand-col {
@@ -1617,14 +1618,61 @@ footer {
   /* Col 4 (Visit & Contact) also full-width */
   .footer-col:nth-child(4) {
     grid-column: 1 / -1;
+    gap: 9px;
   }
 
-  /* Ensure footer nav links have adequate touch targets */
+  .footer-logo-wrap {
+    padding: 0;
+    gap: 9px;
+  }
+
+  .footer-brand-mark {
+    width: 42px;
+    height: 42px;
+  }
+
+  .footer-brand-name {
+    font-size: 16px;
+  }
+
+  .footer-tagline {
+    font-size: 13px;
+    line-height: 1.4;
+  }
+
+  .footer-col h4 {
+    font-size: 11px;
+    letter-spacing: 0.07em;
+  }
+
   .footer-nav a {
-    padding: 6px 0;
-    min-height: 40px;
+    padding: 3px 0;
+    min-height: 32px;
     display: flex;
     align-items: center;
+    font-size: 12px;
+  }
+
+  .footer-nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 2px 8px;
+    width: 100%;
+  }
+
+  .footer-contact-list {
+    flex-direction: row;
+    flex-wrap: wrap;
+    column-gap: 14px;
+    row-gap: 7px;
+  }
+
+  .footer-contact-list li {
+    font-size: 12px;
+  }
+
+  .footer-payment {
+    margin-top: 2px;
   }
 
   /* Hide the in-footer WhatsApp pill on mobile — floating btn handles it */
@@ -1635,7 +1683,22 @@ footer {
   .footer-bottom {
     align-items: center;
     text-align: center;
+    gap: 8px;
+    padding: 12px 20px 14px;
     padding-right: clamp(24px, 4vw, 48px);
+  }
+
+  .footer-copy {
+    font-size: 11px;
+  }
+
+  .footer-trust {
+    justify-content: center;
+    gap: 10px;
+  }
+
+  .trust-item {
+    font-size: 11px;
   }
 }
 
