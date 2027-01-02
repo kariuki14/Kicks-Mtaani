@@ -1,5 +1,5 @@
 // The Clerk publishable key is public and safe to ship to the browser.
-window.KICKS_CLERK_PUBLISHABLE_KEY = "pk_live_Y2xlcmsua2lja3NtdGFhbmlrZS5saXZlJA";
+window.KICKS_CLERK_PUBLISHABLE_KEY = "pk_test_Z3JhbmQtcHVtYS02NTg1LmNsZXJrLmFjY291bnRzLmRldiQ";
 
 window.KICKS_CLERK_READY = (async () => {
   const publishableKey = window.KICKS_CLERK_PUBLISHABLE_KEY;
